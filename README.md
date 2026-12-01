@@ -6,7 +6,7 @@
 
 High-performance DDMSC deconvolution for radio astronomy, on GPUs and multi-core CPUs, callable from Python.
 
-fast-deconv is an optimized multi-scale and multi-frequency deconvolution engine with two execution backends, both tuned for speed: CUDA for NVIDIA GPUs and OpenMP for multi-core CPUs.
+fast-deconv is an optimized multi-scale and multi-frequency deconvolution engine with three execution backends, all tuned for speed: CUDA for NVIDIA GPUs, HIP for AMD GPUs, and OpenMP for multi-core CPUs.
 It's designed for integration with [DDFacet](https://github.com/cyriltasse/DDFacet)-style imaging pipelines.
 
 > **Status:** beta (`v0.9.2`). The API may still change between minor versions.
@@ -17,6 +17,7 @@ It's designed for integration with [DDFacet](https://github.com/cyriltasse/DDFac
 - A C++20 compiler with OpenMP
 - Python ≥ 3.10; NumPy is the only runtime dependency
 - **CUDA backend only:** the CUDA Toolkit and an NVIDIA GPU
+- **HIP backend only:** ROCm (≥ 6.0, with hipFFT, hipCUB, and rocThrust) and an AMD GPU
 
 CMake and Conan come from `pip` in the setup below. The C++ libraries (emu, fmt, spdlog,
 DUCC, ...) are fetched by the build, so there is nothing else to install.
@@ -85,6 +86,22 @@ CUDA builds target the GPU in the build machine (`native`) by default. To build 
 other GPUs, or on a machine without one, set `CMAKE_CUDA_ARCHITECTURES` or
 `CUDAARCHS`, e.g. `CUDAARCHS="80;90"`.
 
+### 5. ROCm (HIP backend only)
+
+Skip this step if you do not build the HIP backend.
+
+CMake locates ROCm under `$ROCM_PATH` or `/opt/rocm` automatically and compiles HIP sources
+with ROCm's `clang++` (set `HIPCXX` if it is installed elsewhere):
+
+```bash
+/opt/rocm/bin/hipconfig --version
+/opt/rocm/llvm/bin/amdgpu-arch
+```
+
+HIP builds target the local GPU (`native`) by default on CMake ≥ 3.28. To build for other
+GPUs, or on a machine without direct GPU access, set `CMAKE_HIP_ARCHITECTURES` or
+`HIPARCHS`, e.g. `HIPARCHS="gfx90a"`.
+
 ## Quick start
 
 Build and install the package into the active environment, like any pip package. Choose a
@@ -94,12 +111,13 @@ backend; each build contains exactly one. To work on fast-deconv itself, see
 ```bash
 pip install .                           # CPU: OpenMP, no GPU needed
 FAST_DECONV_BACKEND=cuda pip install .  # CUDA: NVIDIA GPU + CUDA Toolkit
+FAST_DECONV_BACKEND=hip pip install .   # HIP: AMD GPU + ROCm
 ```
 
 The first install compiles the dependencies that have no prebuilt binary for your profile,
 including emu's Boost, so it takes a while. Later builds reuse Conan's cache in `~/.conan2`.
 
-The Python API is the same for both backends.
+The Python API is the same for all backends.
 
 ```python
 import numpy as np
@@ -157,7 +175,7 @@ once per major cycle.
 | `scale_bias` | `(n_scales,)` | `float32` | Per-scale bias multiplying the peak during scale selection ([Offringa & Smirnov 2017](https://arxiv.org/abs/1706.06786)); `1` for the delta scale |
 | `map_pixel_facet` | `(nrow, ncol)` | `int32` | Facet (= `raw_psfs` axis 0) index of every pixel; all zeros for a single PSF |
 | `dirty_nrow`, `dirty_ncol` | | `int` | Dirty image size |
-| `exec_device` | | `int` | CUDA device index, default `0` |
+| `exec_device` | | `int` | GPU device index (CUDA / HIP), default `0` |
 
 | `run()` argument | Shape | dtype | Meaning |
 |---|---|---|---|
@@ -196,26 +214,28 @@ changes:
 ```bash
 uv sync                           # host
 FAST_DECONV_BACKEND=cuda uv sync  # cuda
+FAST_DECONV_BACKEND=hip uv sync   # hip
 ```
 
 ### Wheels for distribution
 
-To build wheels to install on other machines, use `./scripts/build.sh --python`, which writes
-`dist/host/`, or `./scripts/build.sh all --python`, which writes one wheel per
-backend to `dist/<backend>/`. Linux wheels bundle their shared dependencies,
-including OpenMP and the CUDA math libraries. The NVIDIA driver and the system
+To build wheels to install on other machines, use `./scripts/build.sh --python` (writes
+`dist/host/`), `./scripts/build.sh cuda --python`, `./scripts/build.sh hip --python`, or
+`./scripts/build.sh all --python`, which writes one wheel per available backend to
+`dist/<backend>/`. Linux wheels bundle their shared dependencies, including OpenMP and the
+CUDA math libraries. The NVIDIA driver, the ROCm/HIP stack (for HIP wheels), and the system
 C/C++ runtime must still be installed on the target machine.
 
 ### Building the C++ library
 
 `scripts/build.sh` configures and builds each backend in its own tree
-(`build/<build_type>-backend_<backend>`), so CUDA and host builds never overwrite
-each other.
+(`build/<build_type>-backend_<backend>`), so backends never overwrite each other.
 
 ```bash
 ./scripts/build.sh                # host, Release
 ./scripts/build.sh cuda           # cuda, Release
-./scripts/build.sh all -t         # both backends, then run ctest
+./scripts/build.sh hip            # hip, Release
+./scripts/build.sh all -t         # available backends, then run ctest
 ./scripts/build.sh cuda Debug     # other build types: Debug, RelWithDebInfo
 ./scripts/build.sh -t=Mask        # build, then ctest -R Mask
 ./scripts/build.sh cuda --clean   # delete the tree, then rebuild from conan install
@@ -235,17 +255,17 @@ cmake --preset conan-release-backend_host
 cmake --build build/release-backend_host
 ```
 
-For the CUDA backend, replace `host` with `cuda` in all three commands. The first `-c` keeps
+For the CUDA or HIP backend, replace `host` with `cuda` or `hip` in all three commands. The first `-c` keeps
 dependencies from building their own test suites; `&:` applies the second only to fast-deconv.
 
 Conan only supplies the dependencies. This recipe does not package the library.
 
 | CMake option | Default | Effect |
 |---|---|---|
-| `FAST_DECONV_BACKEND` | `host` | `cuda` or `host` (CPU) |
+| `FAST_DECONV_BACKEND` | `host` | `cuda`, `hip`, or `host` (CPU) |
 | `FAST_DECONV_BUILD_TOOLS` | `OFF` | Build the `replay_ddmsc` tool (`build.sh` turns it on) |
 | `BUILD_TESTING` | set by Conan | Build the GoogleTest suites |
-| `FAST_DECONV_WITH_PROFILER` | `OFF` | NVTX ranges (cuda) or Tracy client (host) |
+| `FAST_DECONV_WITH_PROFILER` | `OFF` | NVTX ranges (cuda), ROCTX ranges (hip), or Tracy client (host) |
 | `FAST_DECONV_SANITIZE` | `OFF` | ASan + UBSan on host code |
 
 To leave out the tests and their dependencies, pass
@@ -265,7 +285,7 @@ ctest --test-dir build/release-backend_host -L UNIT     # kernels checked agains
 ctest --test-dir build/release-backend_host -L NONREG   # replay of a captured DDMSC session
 ```
 
-For the CUDA backend, use `build/release-backend_cuda` instead. Its test binaries need a GPU to run.
+For the CUDA or HIP backend, use `build/release-backend_cuda` or `build/release-backend_hip` instead. Their test binaries need a GPU to run.
 
 The non-regression test replays the DDMSC session dumped in `tests/data/lofar_lba_point_sources/`, cycle by
 cycle, and compares each cycle with the expected values in `tests/cpp/test_ddmsc_nonreg.cpp`: exit status,
@@ -287,7 +307,7 @@ For the code layout, the layers, the backends and their invariants, see [ARCHITE
 
 ### One-time setup
 
-C++ and CUDA sources follow `.clang-format`, enforced by a [pre-commit](https://pre-commit.com) hook.
+C++, CUDA and HIP sources follow `.clang-format`, enforced by a [pre-commit](https://pre-commit.com) hook.
 Install it once per clone:
 
 ```bash
@@ -297,12 +317,12 @@ pre-commit install
 
 ### Making a change
 
-1. Commit as usual. The hook runs clang-format on the staged C, C++ and CUDA files:
+1. Commit as usual. The hook runs clang-format on the staged C, C++, CUDA and HIP files:
    - if nothing changes, the commit goes through;
    - if a file changes, the commit stops and the fixes are left unstaged. Review them with `git diff`,
      stage them with `git add -u`, and commit again.
-2. Build and test before pushing: `./scripts/build.sh host -t`. CI has no GPU, so after a change to CUDA
-   code, also run `./scripts/verify_all.sh`, which covers both backends, compute-sanitizer and ASan/UBSan.
+2. Build and test before pushing: `./scripts/build.sh host -t`. CI has no GPU, so after a change to GPU
+   code, also run `./scripts/verify_all.sh`, which covers available backends, compute-sanitizer (CUDA) and ASan/UBSan.
 3. Push. CI runs on pushes to `dev` and `main` and on pull requests into `main`:
    - `format`: the pre-commit hook on every file;
    - `host (release)`: `./scripts/build.sh host -t`, which runs UNIT and NONREG;
@@ -327,6 +347,7 @@ fast-deconv builds on:
 - [spdlog](https://github.com/gabime/spdlog)
 - [pybind11](https://github.com/pybind/pybind11)
 - [CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit)
+- [ROCm](https://rocm.docs.amd.com/) (HIP, hipFFT, hipCUB, rocThrust)
 - [DUCC](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 - [Tracy](https://github.com/wolfpld/tracy)
 - [GoogleTest](https://github.com/google/googletest)
