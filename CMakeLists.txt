@@ -338,11 +338,21 @@ if(SKBUILD)
   set(PYBIND11_FINDPYTHON ON)
   find_package(pybind11 CONFIG REQUIRED)
 
+  if(FAST_DECONV_WITH_HIP)
+    # CXX (GCC) objects are linked by the HIP (Clang) linker, which cannot read GCC LTO bytecode.
+    set(_fd_pybind_extras NO_EXTRAS)
+  else()
+    set(_fd_pybind_extras "")
+  endif()
+
   # Plain C++: the bindings only touch the backend-agnostic public API.
-  pybind11_add_module(_fast_deconv
+  pybind11_add_module(_fast_deconv ${_fd_pybind_extras}
     src/python/fast_deconv_module.cpp
     src/python/bindings/ddmsc.cpp
   )
+  if(FAST_DECONV_WITH_HIP)
+    pybind11_strip(_fast_deconv)
+  endif()
 
   target_link_libraries(_fast_deconv PRIVATE fast_deconv)
 
