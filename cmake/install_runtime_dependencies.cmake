@@ -6,6 +6,8 @@ file(GET_RUNTIME_DEPENDENCIES
   PRE_EXCLUDE_REGEXES
     "^ld-linux.*" "^lib(c|m|dl|rt|pthread|resolv|util)\\.so.*"
     "^libstdc\\+\\+\\.so.*" "^libgcc_s\\.so.*" "^libcuda\\.so.*"
+    "^libamdhip64\\.so.*" "^libhsa.*\\.so.*" "^libamd_comgr\\.so.*"
+    "^libhip.*\\.so.*" "^libroc.*\\.so.*" "^libdrm.*\\.so.*"
 )
 
 foreach(_fd_library IN LISTS _fd_runtime_libraries)

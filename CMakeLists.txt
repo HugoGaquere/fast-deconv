@@ -272,8 +272,8 @@ if(SKBUILD)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_target_properties(_fast_deconv PROPERTIES INSTALL_RPATH "$ORIGIN")
     # Resolve the built module's dependency graph at install time. Keep the
-    # platform C/C++ runtime and NVIDIA driver external; bundle other shared
-    # dependencies (including the OpenMP and CUDA math runtimes) beside it.
+    # platform C/C++ runtime, NVIDIA driver, and ROCm/HIP stack external;
+    # bundle other shared dependencies (including OpenMP and CUDA math runtimes) beside it.
     install(TARGETS _fast_deconv LIBRARY DESTINATION "${SKBUILD_PROJECT_NAME}")
     install(CODE "
       set(_fd_module \"$<TARGET_FILE:_fast_deconv>\")

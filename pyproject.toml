@@ -36,7 +36,7 @@ if.env.FAST_DECONV_BACKEND = "cuda"
 build-dir = "build/{wheel_tag}-cuda"
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.{h,c,hpp,cpp}" }, { file = "CMakeLists.txt" }, { env = "FAST_DECONV_BACKEND" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "include/**/*.{h,hpp,cuh}" }, { file = "src/**/*.{h,c,hpp,cpp,cu,hip}" }, { file = "CMakeLists.txt" }, { env = "FAST_DECONV_BACKEND" }]
 
 # Tests are C++/GTest; CUDA tests need a GPU. No wheel test-command.
 [tool.cibuildwheel]
