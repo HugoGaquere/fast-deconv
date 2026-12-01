@@ -11,10 +11,12 @@ if(NOT FAST_DECONV_BACKEND MATCHES "^(cuda|host)$")
   message(FATAL_ERROR "FAST_DECONV_BACKEND must be 'cuda' or 'host', got '${FAST_DECONV_BACKEND}'")
 endif()
 
+set(FAST_DECONV_WITH_CUDA OFF)
+set(FAST_DECONV_WITH_HOST OFF)
 if(FAST_DECONV_BACKEND STREQUAL "cuda")
   set(FAST_DECONV_WITH_CUDA ON)
-else()
-  set(FAST_DECONV_WITH_CUDA OFF)
+elseif(FAST_DECONV_BACKEND STREQUAL "host")
+  set(FAST_DECONV_WITH_HOST ON)
 endif()
 
 set(_fd_languages CXX)
@@ -111,7 +113,7 @@ find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(emu CONFIG REQUIRED)
 
-if(FAST_DECONV_WITH_PROFILER AND NOT FAST_DECONV_WITH_CUDA)
+if(FAST_DECONV_WITH_PROFILER AND FAST_DECONV_WITH_HOST)
   # Not from conan: conancenter tops out at 0.13.1, and the client must match
   # the server version exactly. One .cpp file, so building it here is cheap.
   include(FetchContent)
@@ -127,7 +129,7 @@ if(FAST_DECONV_WITH_PROFILER AND NOT FAST_DECONV_WITH_CUDA)
   FetchContent_MakeAvailable(tracy)
 endif()
 
-if(NOT FAST_DECONV_WITH_CUDA)
+if(FAST_DECONV_WITH_HOST)
   find_package(OpenMP REQUIRED COMPONENTS CXX)
   find_package(Threads REQUIRED)
 
@@ -205,7 +207,7 @@ if(FAST_DECONV_WITH_CUDA)
     target_link_libraries(fast_deconv PUBLIC CUDA::nvtx3)
     target_compile_definitions(fast_deconv PUBLIC FD_NVTX_ENABLE)
   endif()
-else()
+elseif(FAST_DECONV_WITH_HOST)
   # Use only the backend-neutral emu component for host builds.
   target_link_libraries(fast_deconv PUBLIC emu::core)
   # ducc0 headers are needed only when compiling backend sources.
