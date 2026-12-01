@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Configure and build one or both backends, each into its own tree.
+# Configure and build one or more backends, each into its own tree.
 #
 # Conan derives the folder from build_type and the backend option, e.g.
 # build/release-backend_cuda. We configure against that tree's toolchain rather
@@ -60,10 +60,20 @@ BUILD_PROFILE=0
 BUILD_SANITIZE=0
 CLEAN=0
 
+detect_all_backends() {
+  local detected=()
+  command -v nvcc >/dev/null 2>&1 && detected+=(cuda)
+  if [[ -d include/fast_deconv/backend/hip ]] && { command -v hipcc >/dev/null 2>&1 || [[ -x "${ROCM_PATH:-/opt/rocm}/llvm/bin/clang++" ]]; }; then
+    detected+=(hip)
+  fi
+  detected+=(host)
+  BACKENDS=("${detected[@]}")
+}
+
 for arg in "$@"; do
   case "$arg" in
     cuda|host)     BACKENDS=("$arg") ;;
-    all)           BACKENDS=(cuda host) ;;
+    all)           detect_all_backends ;;
     Release|Debug|RelWithDebInfo) BUILD_TYPE="$arg" ;;
     -t|--test)     RUN_TESTS=1 ;;
     -t=*|--test=*) RUN_TESTS=1; CTEST_FILTER="${arg#*=}" ;;

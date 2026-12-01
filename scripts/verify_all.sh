@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Sequential verification pipeline for fast-deconv, over both backends
-# (cuda, host):
+# Sequential verification pipeline for fast-deconv, over available backends
+# (auto-detected cuda/hip plus host, or those selected with --backend):
 #   format -> clang-tidy -> configure/compile -> tests -> device memcheck
 #   -> host sanitizers
 #
@@ -11,10 +11,11 @@
 # always resets FAST_DECONV_SANITIZE=OFF, even on failure.
 #
 # Usage:
-#   ./verify_all.sh                # full pipeline
-#   ./verify_all.sh --no-memcheck  # skip the device compute-sanitizer pass
-#   ./verify_all.sh --no-sanitize  # skip the slow host ASan/UBSan rebuild+run
-#   ./verify_all.sh --no-tidy      # skip clang-tidy
+#   ./verify_all.sh                  # full pipeline over available backends
+#   ./verify_all.sh --backend=host   # restrict to one or more backends (repeatable)
+#   ./verify_all.sh --no-memcheck    # skip the device compute-sanitizer pass
+#   ./verify_all.sh --no-sanitize    # skip the slow host ASan/UBSan rebuild+run
+#   ./verify_all.sh --no-tidy        # skip clang-tidy
 
 set -euo pipefail
 
@@ -25,8 +26,10 @@ cd "$REPO"
 RUN_TIDY=1
 RUN_MEMCHECK=1
 RUN_SANITIZE=1
+BACKENDS=()
 for arg in "$@"; do
   case "$arg" in
+    --backend=*)   BACKENDS+=("${arg#*=}") ;;
     --no-tidy)     RUN_TIDY=0 ;;
     --no-memcheck) RUN_MEMCHECK=0 ;;
     --no-sanitize) RUN_SANITIZE=0 ;;
@@ -34,22 +37,36 @@ for arg in "$@"; do
   esac
 done
 
-BACKENDS=(cuda host)
+if ((${#BACKENDS[@]} == 0)); then
+  command -v nvcc >/dev/null 2>&1 && BACKENDS+=(cuda)
+  if [[ -d include/fast_deconv/backend/hip ]] && { command -v hipcc >/dev/null 2>&1 || [[ -x "${ROCM_PATH:-/opt/rocm}/llvm/bin/clang++" ]]; }; then
+    BACKENDS+=(hip)
+  fi
+  BACKENDS+=(host)
+fi
+
+has_backend() {
+  local want="$1" b
+  for b in "${BACKENDS[@]}"; do
+    [[ "$b" == "$want" ]] && return 0
+  done
+  return 1
+}
 
 banner() { printf '\n\033[1;34m========== %s ==========\033[0m\n' "$1"; }
 note()   { printf '\033[0;36m  %s\033[0m\n' "$1"; }
 
-# Files under review: tracked changes vs HEAD plus untracked, C/C++/CUDA only.
+# Files under review: tracked changes vs HEAD plus untracked, C/C++/CUDA/HIP only.
 # Filtered to paths that still exist on disk, so deletions/renames in the diff
 # (e.g. a removed test) don't get handed to clang-format.
 mapfile -t CHANGED < <(
   { git diff --name-only HEAD; git ls-files --others --exclude-standard; } \
-    | grep -E '\.(cu|cpp|hpp|h)$' | sort -u \
+    | grep -E '\.(cu|cuh|hip|cpp|hpp|h)$' | sort -u \
     | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done || true
 )
 # clang-tidy needs a compile_commands.json entry, so translation units only.
 mapfile -t CHANGED_TU < <(
-  printf '%s\n' "${CHANGED[@]:-}" | grep -E '\.(cu|cpp)$' || true
+  printf '%s\n' "${CHANGED[@]:-}" | grep -E '\.(cu|hip|cpp)$' || true
 )
 
 # ---------------------------------------------------------------------------
@@ -63,7 +80,7 @@ if ((${#CHANGED[@]})); then
     note "already formatted"
   fi
 else
-  note "no changed C/C++/CUDA files"
+  note "no changed C/C++/CUDA/HIP files"
 fi
 
 # ---------------------------------------------------------------------------
@@ -76,13 +93,19 @@ done
 # ---------------------------------------------------------------------------
 banner "3/7  clang-tidy (advisory — does not abort the pipeline)"
 if ((RUN_TIDY)) && ((${#CHANGED_TU[@]})); then
-  # Host backend sources only exist in the host compile database; everything
-  # else (shared + cuda backend) is tidied once against the cuda one.
+  # Each backend tidies its own /backend/<name>/ sources; shared TUs (outside /backend/)
+  # are tidied once against the first selected backend.
+  SHARED_TIDY_BACKEND="${BACKENDS[0]}"
   for b in "${BACKENDS[@]}"; do
-    if [[ $b == host ]]; then
-      mapfile -t tus < <(printf '%s\n' "${CHANGED_TU[@]}" | grep '/backend/host/' || true)
+    if [[ "$b" == "$SHARED_TIDY_BACKEND" ]]; then
+      mapfile -t tus < <(
+        {
+          printf '%s\n' "${CHANGED_TU[@]}" | grep "/backend/$b/" || true
+          printf '%s\n' "${CHANGED_TU[@]}" | grep -v '/backend/' || true
+        } | sort -u
+      )
     else
-      mapfile -t tus < <(printf '%s\n' "${CHANGED_TU[@]}" | grep -v '/backend/host/' || true)
+      mapfile -t tus < <(printf '%s\n' "${CHANGED_TU[@]}" | grep "/backend/$b/" || true)
     fi
     ((${#tus[@]})) || continue
     banner "clang-tidy ($b)"
@@ -116,7 +139,9 @@ done
 # ---------------------------------------------------------------------------
 banner "6/7  compute-sanitizer (cuda only: memcheck + racecheck on the UNIT binary)"
 if ((RUN_MEMCHECK)); then
-  if ! command -v compute-sanitizer >/dev/null; then
+  if ! has_backend cuda || [[ ! -d build/release-backend_cuda ]]; then
+    note "cuda backend not built — skipping"
+  elif ! command -v compute-sanitizer >/dev/null; then
     note "compute-sanitizer not on PATH — skipping"
   elif ! command -v nvidia-smi >/dev/null || ! nvidia-smi -L >/dev/null 2>&1; then
     note "no CUDA device — skipping"
