@@ -195,7 +195,10 @@ if ((RUN_SANITIZE)); then
     SANITIZED+=("$b")
     cmake --preset "conan-debug-backend_$b" -DFAST_DECONV_SANITIZE=ON
     cmake --build "build/debug-backend_$b"
-    ASAN_OPTIONS=protect_shadow_gap=0 \
+    asan_opts="protect_shadow_gap=0"
+    # ROCm 6.1 librocfft triggers an internal operator new / free mismatch under ASan.
+    [[ "$b" == hip ]] && asan_opts="${asan_opts}:alloc_dealloc_mismatch=0"
+    ASAN_OPTIONS="$asan_opts" \
       LSAN_OPTIONS="suppressions=$REPO/tests/lsan_suppressions.txt" \
       ctest --test-dir "build/debug-backend_$b" -L UNIT --no-tests=error --output-on-failure
   done

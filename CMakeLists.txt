@@ -93,8 +93,8 @@ endif()
 # Host sanitizers (ASan + UBSan)
 #-------------------------------------------------------------------#
 # Instruments host code; use compute-sanitizer for CUDA device code.
-# Environment workarounds for CUDA sanitizer test runs, when needed:
-#   ASAN_OPTIONS=protect_shadow_gap=0 \
+# Environment workarounds for GPU sanitizer test runs, when needed:
+#   ASAN_OPTIONS=protect_shadow_gap=0               # add :alloc_dealloc_mismatch=0 on ROCm 6.1 (librocfft)
 #   LSAN_OPTIONS=suppressions=<repo>/tests/lsan_suppressions.txt
 option(FAST_DECONV_SANITIZE "Build host code with ASan + UBSan" OFF)
 

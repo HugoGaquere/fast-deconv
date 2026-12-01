@@ -202,7 +202,16 @@ for BACKEND in "${BACKENDS[@]}"; do
 
   if [ "$RUN_TESTS" -eq 1 ]; then
     banner "ctest (${BACKEND})"
-    ctest --test-dir "$BUILD_DIR" --output-on-failure ${CTEST_FILTER:+-R "$CTEST_FILTER"}
+    if [ "$BUILD_SANITIZE" -eq 1 ]; then
+      ASAN_OPTS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}protect_shadow_gap=0"
+      # ROCm 6.1 librocfft triggers an internal operator new / free mismatch under ASan.
+      [ "$BACKEND" = hip ] && ASAN_OPTS="${ASAN_OPTS}:alloc_dealloc_mismatch=0"
+      LSAN_OPTS="${LSAN_OPTIONS:+${LSAN_OPTIONS}:}suppressions=${REPO}/tests/lsan_suppressions.txt"
+      ASAN_OPTIONS="$ASAN_OPTS" LSAN_OPTIONS="$LSAN_OPTS" \
+        ctest --test-dir "$BUILD_DIR" --output-on-failure ${CTEST_FILTER:+-R "$CTEST_FILTER"}
+    else
+      ctest --test-dir "$BUILD_DIR" --output-on-failure ${CTEST_FILTER:+-R "$CTEST_FILTER"}
+    fi
   fi
 
   printf '\n\033[1;32m%s\033[0m\n' "built ${BACKEND} (${BUILD_TYPE}) in ${BUILD_DIR}"
