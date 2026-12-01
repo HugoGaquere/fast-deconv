@@ -1,4 +1,5 @@
-// Compiled by nvcc under the CUDA backend (see tests/cpp/CMakeLists.txt): it instantiates the primitives' kernels.
+// Compiled by the GPU compiler under the CUDA/HIP backends (see tests/cpp/CMakeLists.txt): it instantiates the
+// primitives' kernels.
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -156,6 +157,27 @@ TEST_F(CudaErrors, BadLaunchAndRuntimeErrorsThrowAndLeaveTheContextUsable)
   const auto sr = res().make_ctx();
   EXPECT_THROW(core::launch(sr, core::launch_cfg::custom(1, 2048), noop_kernel), std::runtime_error);
   EXPECT_THROW(CHECK_CUDA(cudaErrorInvalidValue), std::runtime_error);
+
+  expect_each_index_once(sr, 1000, [&](std::int64_t* out) { core::for_each_index(sr, 1000, mark_1d{out}); });
+}
+#elif defined(__HIPCC__)
+#include <fd_backend/core/hip_macros.hpp>
+#include <fd_backend/core/launch.hpp>
+#include <stdexcept>
+
+namespace {
+__global__ void noop_kernel() {}
+}  // namespace
+
+class HipErrors : public fdtest::BackendTest {};
+
+// A failed launch or runtime call raises instead of exiting the process, so a Python caller gets a RuntimeError.
+// 2048 threads per block is over every device's limit; the error is not sticky, so the context still works after.
+TEST_F(HipErrors, BadLaunchAndRuntimeErrorsThrowAndLeaveTheContextUsable)
+{
+  const auto sr = res().make_ctx();
+  EXPECT_THROW(core::launch(sr, core::launch_cfg::custom(1, 2048), noop_kernel), std::runtime_error);
+  EXPECT_THROW(CHECK_HIP(hipErrorInvalidValue), std::runtime_error);
 
   expect_each_index_once(sr, 1000, [&](std::int64_t* out) { core::for_each_index(sr, 1000, mark_1d{out}); });
 }

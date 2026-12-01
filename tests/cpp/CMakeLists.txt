@@ -20,9 +20,11 @@ add_executable(fast_deconv_unit_tests
   test_ddmsc_auto_mask.cpp
 )
 
-# Includes fd_backend/core/{reduce,for_each}.hpp directly, so under CUDA nvcc must compile it.
+# Includes fd_backend/core/{reduce,for_each}.hpp directly, so under CUDA/HIP the GPU compiler must compile it.
 if(FAST_DECONV_WITH_CUDA)
   set_source_files_properties(test_core_parallel.cpp PROPERTIES LANGUAGE CUDA)
+elseif(FAST_DECONV_WITH_HIP)
+  set_source_files_properties(test_core_parallel.cpp PROPERTIES LANGUAGE HIP)
 endif()
 
 target_link_libraries(fast_deconv_unit_tests PRIVATE
