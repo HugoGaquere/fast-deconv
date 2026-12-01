@@ -10,7 +10,8 @@
 # Usage:
 #   ./scripts/build.sh                 # host, Release
 #   ./scripts/build.sh cuda            # cuda, Release
-#   ./scripts/build.sh all             # both backends, Release
+#   ./scripts/build.sh hip             # hip, Release
+#   ./scripts/build.sh all             # available backends, Release
 #   ./scripts/build.sh cuda Debug      # cuda, Debug
 #   ./scripts/build.sh host RelWithDebInfo  # host, Release code + debug info (MAQAO)
 #   ./scripts/build.sh --flamegraph    # host, Release, with perf-friendly stacks
@@ -72,7 +73,7 @@ detect_all_backends() {
 
 for arg in "$@"; do
   case "$arg" in
-    cuda|host)     BACKENDS=("$arg") ;;
+    cuda|hip|host) BACKENDS=("$arg") ;;
     all)           detect_all_backends ;;
     Release|Debug|RelWithDebInfo) BUILD_TYPE="$arg" ;;
     -t|--test)     RUN_TESTS=1 ;;
@@ -83,7 +84,7 @@ for arg in "$@"; do
     --sanitize)    BUILD_SANITIZE=1 ;;
     --clean)       CLEAN=1 ;;
     -h|--help)     sed -n '3,46p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) echo "usage: $0 [host|cuda|all] [Release|Debug|RelWithDebInfo] [-t[=REGEX]] [--flamegraph] [--profile] [--sanitize] [--python] [--clean]" >&2; exit 2 ;;
+    *) echo "usage: $0 [host|cuda|hip|all] [Release|Debug|RelWithDebInfo] [-t[=REGEX]] [--flamegraph] [--profile] [--sanitize] [--python] [--clean]" >&2; exit 2 ;;
   esac
 done
 
@@ -112,10 +113,12 @@ fi
 
 CMAKE_CXX_PROFILE_FLAGS=
 CMAKE_CUDA_PROFILE_FLAGS=
+CMAKE_HIP_PROFILE_FLAGS=
 CMAKE_EXE_PROFILE_LINK_FLAGS=
 if [ "$BUILD_FLAMEGRAPH" -eq 1 ] || [ "$BUILD_PROFILE" -eq 1 ]; then
   CMAKE_CXX_PROFILE_FLAGS="-g -fno-omit-frame-pointer"
   CMAKE_CUDA_PROFILE_FLAGS="-g -Xcompiler=-fno-omit-frame-pointer"
+  CMAKE_HIP_PROFILE_FLAGS="-gline-tables-only -Xarch_host -fno-omit-frame-pointer"
   # -rdynamic: without it Tracy's sampler and callstacks resolve to addresses.
   CMAKE_EXE_PROFILE_LINK_FLAGS="-rdynamic"
 fi
@@ -186,8 +189,10 @@ for BACKEND in "${BACKENDS[@]}"; do
           -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
           -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O3 -g -DNDEBUG" \
           -DCMAKE_CUDA_FLAGS_RELWITHDEBINFO="-O3 -g -DNDEBUG" \
+          -DCMAKE_HIP_FLAGS_RELWITHDEBINFO="-O3 -gline-tables-only -DNDEBUG" \
           -DCMAKE_CXX_FLAGS="$CMAKE_CXX_PROFILE_FLAGS" \
           -DCMAKE_CUDA_FLAGS="$CMAKE_CUDA_PROFILE_FLAGS" \
+          -DCMAKE_HIP_FLAGS="$CMAKE_HIP_PROFILE_FLAGS" \
           -DCMAKE_EXE_LINKER_FLAGS="$CMAKE_EXE_PROFILE_LINK_FLAGS"
   fi
 

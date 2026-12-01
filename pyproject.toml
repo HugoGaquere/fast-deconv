@@ -35,6 +35,10 @@ FAST_DECONV_BACKEND = {env = "FAST_DECONV_BACKEND", default = "host"}
 if.env.FAST_DECONV_BACKEND = "cuda"
 build-dir = "build/{wheel_tag}-cuda"
 
+[[tool.scikit-build.overrides]]
+if.env.FAST_DECONV_BACKEND = "hip"
+build-dir = "build/{wheel_tag}-hip"
+
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "include/**/*.{h,hpp,cuh}" }, { file = "src/**/*.{h,c,hpp,cpp,cu,hip}" }, { file = "CMakeLists.txt" }, { env = "FAST_DECONV_BACKEND" }]
 

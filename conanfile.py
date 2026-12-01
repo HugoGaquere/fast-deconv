@@ -11,7 +11,7 @@ class Recipe(ConanFile):
 
     options = {
         "python_module": [True, False],
-        "backend": ["cuda", "host"],
+        "backend": ["cuda", "hip", "host"],
         "with_tests": [True, False],
     }
     default_options = {"python_module": False, "backend": "host", "with_tests": True}
@@ -19,7 +19,7 @@ class Recipe(ConanFile):
     options_descriptions = {
         "python_module": "Tells conan to adapt to the python module build",
         "with_tests": "Resolve C++ test dependencies and enable BUILD_TESTING",
-        "backend": "Compute backend to build: cuda | host. Drives FAST_DECONV_BACKEND "
+        "backend": "Compute backend to build: cuda | hip | host. Drives FAST_DECONV_BACKEND "
                    "and whether emu is pulled in with its CUDA extension.",
     }
 
