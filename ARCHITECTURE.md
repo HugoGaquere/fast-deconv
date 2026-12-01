@@ -12,8 +12,9 @@ multi-scale, multi-frequency CLEAN with direction-dependent (per-facet) PSFs.
 fast-deconv is a library. The imager stays in Python and drives a `DDMSC` session: one per imaging run, one `run()`
 per major cycle. The session keeps the device, the staged PSFs and the component history across calls.
 
-The same code runs on two backends, chosen at configure time by `FAST_DECONV_BACKEND`: `host` (OpenMP, the default)
-and `cuda`. A build contains exactly one backend. Both are performance targets; neither is a fallback.
+The same code runs on three backends, chosen at configure time by `FAST_DECONV_BACKEND`: `host` (OpenMP, the default),
+`cuda` (NVIDIA GPUs), and `hip` (AMD GPUs). A build contains exactly one backend. All three are performance targets;
+none is a fallback.
 
 ```
 DDFacet                                     fast-deconv
@@ -42,17 +43,17 @@ common       subtract, multi_frequency, gain, mask,     deconvolution building b
 linalg │ matrix │ morphology                           convolution, peak search and stats, dilation
 core                                                    execution model, array types, logging, profiling
 util                                                    CUDA helpers, beside core
-fd_backend   (cuda | host)                              what differs between backends, under every layer
+fd_backend   (cuda | hip | host)                        what differs between backends, under every layer
 ```
 
 ```
 fast-deconv/
 ├── include/fast_deconv/
-│   ├── <layer>/                      public headers, one directory per layer
-│   └── backend/<cuda|host>/fd_backend/   backend headers; one is on the include path
+│   ├── <layer>/                          public headers, one directory per layer
+│   └── backend/<cuda|hip|host>/fd_backend/  backend headers; one is on the include path
 ├── src/fast_deconv/
-│   ├── <layer>/                      implementations (core is header-only)
-│   ├── backend/<cuda|host>/          backend sources: .cu kernels and cuFFT, or OpenMP and DUCC
+│   ├── <layer>/                          implementations (core is header-only)
+│   ├── backend/<cuda|hip|host>/          backend sources: .cu/cuFFT, .hip/hipFFT, or OpenMP/DUCC
 │   └── __init__.py, *.pyi            Python package and stubs
 ├── src/python/                       pybind11 bindings
 ├── src/replay_ddmsc.cpp              replays a FAST_DECONV_DUMP session in C++
@@ -87,8 +88,8 @@ void subtract_component(const core::exec_ctx& ctx, core::span2d<float> residual,
 stats_result max_and_rms(const core::exec_ctx& ctx, core::span2d<const float> data, …);
 ```
 
-On CUDA, work is only enqueued; on host, it runs inline. A call that brings a value back to the host synchronizes
-its context, and its doc says "Syncs @p ctx".
+On CUDA and HIP, work is only enqueued; on host, it runs inline. A call that brings a value back to the host
+synchronizes its context, and its doc says "Syncs @p ctx".
 
 ### Stateful operations are objects
 
@@ -114,22 +115,22 @@ Arrays cross function boundaries as `core::span1d..span4d` (views) or `cont1d..c
 
 ### Counts and indices are `std::int64_t`
 
-A narrower type (a cuFFT argument, a launch dimension, a `size_t` shape) is reached only through `core::narrow`,
+A narrower type (a cuFFT/hipFFT argument, a launch dimension, a `size_t` shape) is reached only through `core::narrow`,
 which throws on overflow.
 
 ### Memory comes from the context
 
 All working memory comes from `exec_ctx::alloc_mdcontainer` or `alloc_ptr`, and is freed through the context. No
-`cudaMalloc`, `new[]` or `std::vector` of device data. Pools give memory back only on `Ddmsc::release()`, since every
-minor cycle repeats the same sizes. On CUDA, allocation is stream-ordered: memory freed on one context must not still be in use on
-another.
+`cudaMalloc`, `hipMalloc`, `new[]` or `std::vector` of device data. Pools give memory back only on `Ddmsc::release()`,
+since every minor cycle repeats the same sizes. On CUDA and HIP, allocation is stream-ordered: memory freed on one
+context must not still be in use on another.
 
 ### Backend differences live in `fd_backend`, chosen by the include path
 
 CMake puts exactly one `include/fast_deconv/backend/<name>` on the include path, so `#include <fd_backend/...>`
 resolves to the selected backend. No `#ifdef` selects a backend. Code that differs takes one of three forms:
 
-- **Same class, both backends.** The backend header defines the whole class, with the same name and signature in
+- **Same class, every backend.** The backend header defines the whole class, with the same name and signature in
   each. The public header includes it last. Example: `gaussian_convolution_ctx`.
 - **Generic class over a backend `*_impl`.** The public class is written once and holds or derives from an
   `fd_backend` `*_impl`. When the `*_impl` has a contract of its own, a concept states it and a `static_assert`
@@ -154,21 +155,21 @@ resolves to the selected backend. No `#ifdef` selects a backend. Code that diffe
 - **Declared once, defined per backend.** The public header declares the function, and each backend source under
   `src/fast_deconv/backend/<name>/` defines it. Example: `binary_dilation`.
 
-Only the backend directories (and the CUDA-only `util/`) mention CUDA, cuFFT, CUB, Thrust, OpenMP or DUCC. Nothing
-outside them has a `__global__` function or a `#pragma omp`.
+Only the backend directories (and the CUDA-only `util/`) mention CUDA, cuFFT, CUB, Thrust, HIP, hipFFT, hipCUB,
+rocThrust, OpenMP or DUCC. Nothing outside them has a `__global__` function or a `#pragma omp`.
 
 ### Simple kernels are written once, as generic sources
 
 A loop or a reduction is written once against `core::for_each_index` and `core::reduce`, with an `FD_HOST_DEVICE`
-lambda. The CUDA backend runs it as a kernel, the host backend as an OpenMP loop:
+lambda. The CUDA and HIP backends run it as a GPU kernel, the host backend as an OpenMP loop:
 
 ```cpp
 core::for_each_index(ctx, nrow, ncol, [=] FD_HOST_DEVICE(std::int64_t r, std::int64_t c) { … });
 ```
 
 A source that includes `fd_backend/core/for_each.hpp` or `reduce.hpp` must be listed in
-`FAST_DECONV_GENERIC_SOURCES` in `CMakeLists.txt`, so nvcc compiles it in a CUDA build. The CUDA headers `#error`
-otherwise. Hand-written CUDA kernels go through `core::launch`.
+`FAST_DECONV_GENERIC_SOURCES` in `CMakeLists.txt`, so the GPU compiler (`nvcc` or ROCm `clang++`) compiles it in a CUDA
+or HIP build. The GPU headers `#error` otherwise. Hand-written GPU kernels go through `core::launch`.
 
 ### `algorithm/` only orchestrates
 
@@ -177,10 +178,10 @@ another algorithm could reuse belongs in `common`.
 
 ### Errors are exceptions
 
-CUDA and cuFFT calls go through `CHECK_CUDA`/`CUFFT_CALL`. Destructors and `noexcept` paths use
-`REPORT_CUDA`/`REPORT_CUFFT`, which only print. The library never exits the process. Invalid arguments throw
-`std::invalid_argument`. Numerical failure is not an exception: a NaN reaches the residual and `convergence` reports
-`diverged`.
+CUDA/cuFFT and HIP/hipFFT calls go through `CHECK_CUDA`/`CUFFT_CALL` and `CHECK_HIP`/`HIPFFT_CALL`. Destructors and
+`noexcept` paths use `REPORT_CUDA`/`REPORT_CUFFT` and `REPORT_HIP`/`REPORT_HIPFFT`, which only print. The library never
+exits the process. Invalid arguments throw `std::invalid_argument`. Numerical failure is not an exception: a NaN reaches
+the residual and `convergence` reports `diverged`.
 
 ### Logging and profiling go through the macros
 
@@ -203,7 +204,7 @@ compiled out unless `FAST_DECONV_WITH_PROFILER=ON`). A function that enqueues wo
 
 ### Tests are written once
 
-Tests take a `core::exec_ctx` and run unchanged on both backends, checked against double-precision oracles in
+Tests take a `core::exec_ctx` and run unchanged on every backend, checked against double-precision oracles in
 `tests/cpp/helpers/host_oracles.hpp`. The non-regression test replays a captured DDMSC session and compares
 each cycle with values written in `test_ddmsc_nonreg.cpp`, next to their tolerances.
 
@@ -217,7 +218,7 @@ documented in `README.md` and typed in `src/fast_deconv/_fast_deconv/ddmsc.pyi`.
 non-regression test. It takes host views only; staging into backend memory is its job. On the host backend,
 `stage()` borrows instead of copying, so where each input lives depends on who reads it:
 
-| input | cuda | host | must outlive |
+| input | cuda / hip | host | must outlive |
 |---|---|---|---|
 | `raw_psfs`, `xdes`, `mask` | copied to the device, again after `release()` | borrowed | the session, on host |
 | `scale_sigmas` | copied to a `std::vector` | copied to a `std::vector` | nothing |
@@ -251,4 +252,4 @@ them.
   the Python extension.
 - **Verify:** `scripts/verify_all.sh` runs format, clang-tidy, build, tests, compute-sanitizer and ASan/UBSan.
 - **Debug on real data:** set `FAST_DECONV_DUMP` to capture a session's inputs to `.npy`, then replay it with
-  `replay_ddmsc` (built with `FAST_DECONV_BUILD_TOOLS=ON`) under a debugger, nsys, ncu or Tracy.
+  `replay_ddmsc` (built with `FAST_DECONV_BUILD_TOOLS=ON`) under a debugger, nsys, ncu, rocprof or Tracy.
