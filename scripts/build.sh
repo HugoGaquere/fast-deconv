@@ -17,6 +17,7 @@
 #   ./scripts/build.sh --flamegraph    # host, Release, with perf-friendly stacks
 #   ./scripts/build.sh --profile       # host, Release, Tracy client linked in
 #   ./scripts/build.sh cuda --profile  # cuda, Release, NVTX ranges compiled in
+#   ./scripts/build.sh hip --profile   # hip, Release, ROCTX ranges compiled in
 #   ./scripts/build.sh all -t          # both backends, Release, then ctest
 #   ./scripts/build.sh -t=Mask         # host, Release, then ctest -R Mask
 #   ./scripts/build.sh --python        # host wheel into dist/host

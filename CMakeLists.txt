@@ -58,7 +58,7 @@ set(CMAKE_CUDA_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
 set(CMAKE_HIP_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
 
 option(FAST_DECONV_BUILD_TOOLS "Build the replay executable" OFF)
-option(FAST_DECONV_WITH_PROFILER "Enable core/profiler.hpp: NVTX on cuda, Tracy on host" OFF)
+option(FAST_DECONV_WITH_PROFILER "Enable core/profiler.hpp: NVTX on cuda, ROCTX on hip, Tracy on host" OFF)
 if(SKBUILD)
   # Disable C++ tests for Python builds, even if the cache previously enabled them.
   set(BUILD_TESTING OFF)
@@ -252,6 +252,28 @@ elseif(FAST_DECONV_WITH_HIP)
       )
     endif()
   endforeach()
+  if(FAST_DECONV_WITH_PROFILER)
+    # PUBLIC: core/profiler.hpp is a public header, so consumers need FD_ROCTX_ENABLE and the header too.
+    find_package(rocprofiler-sdk-roctx CONFIG QUIET)
+    if(TARGET rocprofiler-sdk-roctx::rocprofiler-sdk-roctx)
+      target_link_libraries(fast_deconv PUBLIC rocprofiler-sdk-roctx::rocprofiler-sdk-roctx)
+    else()
+      find_library(_fd_roctx_lib
+        NAMES rocprofiler-sdk-roctx roctx64
+        HINTS "$ENV{ROCM_PATH}/lib" "/opt/rocm/lib"
+      )
+      find_path(_fd_roctx_inc
+        NAMES rocprofiler-sdk-roctx/roctx.h roctracer/roctx.h roctx.h
+        HINTS "$ENV{ROCM_PATH}/include" "/opt/rocm/include"
+      )
+      if(NOT _fd_roctx_lib OR NOT _fd_roctx_inc)
+        message(FATAL_ERROR "FAST_DECONV_WITH_PROFILER=ON on HIP requires rocprofiler-sdk-roctx or libroctx64")
+      endif()
+      target_link_libraries(fast_deconv PUBLIC "${_fd_roctx_lib}")
+      target_include_directories(fast_deconv SYSTEM PUBLIC "${_fd_roctx_inc}")
+    endif()
+    target_compile_definitions(fast_deconv PUBLIC FD_ROCTX_ENABLE)
+  endif()
 elseif(FAST_DECONV_WITH_HOST)
   # Use only the backend-neutral emu component for host builds.
   target_link_libraries(fast_deconv PUBLIC emu::core)

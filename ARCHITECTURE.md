@@ -185,8 +185,8 @@ the residual and `convergence` reports `diverged`.
 
 ### Logging and profiling go through the macros
 
-`FD_LOG_*` (spdlog; `DEBUG` and `TRACE` compiled out of Release) and `FD_PROFILE_*` (NVTX on CUDA, Tracy on host;
-compiled out unless `FAST_DECONV_WITH_PROFILER=ON`). A function that enqueues work starts with `FD_PROFILE_FN()`.
+`FD_LOG_*` (spdlog; `DEBUG` and `TRACE` compiled out of Release) and `FD_PROFILE_*` (NVTX on CUDA, ROCTX on HIP, Tracy
+on host; compiled out unless `FAST_DECONV_WITH_PROFILER=ON`). A function that enqueues work starts with `FD_PROFILE_FN()`.
 
 ### Naming
 

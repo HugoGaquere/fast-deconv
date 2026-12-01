@@ -1,6 +1,6 @@
 #pragma once
 
-// NVTX (CUDA) / Tracy (host) front end, enabled by FAST_DECONV_WITH_PROFILER.
+// NVTX (CUDA) / ROCTX (HIP) / Tracy (host) front end, enabled by FAST_DECONV_WITH_PROFILER.
 //   FD_PROFILE_FN();                        // zone named after the enclosing function
 //   FD_PROFILE_SCOPE("clean_loop");         // zone, literal name
 //   FD_PROFILE_SCOPE_FMT("outer[{}]", it);  // zone, fmt-formatted name
@@ -60,6 +60,46 @@ struct domain {
   const ::std::string _fd_profile_label{::fmt::format(__VA_ARGS__)}; \
   FD_PROFILE_NVTX_RANGE(_fd_profile_label.c_str())
 #define FD_PROFILE_MARK(msg) ::nvtx3::mark_in<::fast_deconv::profiler::domain>(msg)
+
+#elif defined(FD_ROCTX_ENABLE)
+
+#include <fmt/format.h>
+
+#if __has_include(<rocprofiler-sdk-roctx/roctx.h>)
+#include <rocprofiler-sdk-roctx/roctx.h>
+#elif __has_include(<roctracer/roctx.h>)
+#include <roctracer/roctx.h>
+#else
+#include <roctx.h>
+#endif
+
+#include <string>
+
+namespace fast_deconv::profiler {
+
+/// RAII wrapper around roctxRangePush / roctxRangePop, matching nvtx3::scoped_range_in.
+class roctx_scoped_range {
+ public:
+  explicit roctx_scoped_range(const char* name) noexcept { roctxRangePush(name); }
+  ~roctx_scoped_range() { roctxRangePop(); }
+
+  roctx_scoped_range(const roctx_scoped_range&) = delete;
+  roctx_scoped_range& operator=(const roctx_scoped_range&) = delete;
+  roctx_scoped_range(roctx_scoped_range&&) = delete;
+  roctx_scoped_range& operator=(roctx_scoped_range&&) = delete;
+};
+
+}  // namespace fast_deconv::profiler
+
+#define FD_PROFILE_ROCTX_RANGE(name) \
+  ::fast_deconv::profiler::roctx_scoped_range _fd_profile_zone { name }
+#define FD_PROFILE_FN() FD_PROFILE_ROCTX_RANGE(__func__)
+#define FD_PROFILE_SCOPE(name) FD_PROFILE_ROCTX_RANGE(name)
+// Label declared first so it outlives the range.
+#define FD_PROFILE_SCOPE_FMT(...)                                    \
+  const ::std::string _fd_profile_label{::fmt::format(__VA_ARGS__)}; \
+  FD_PROFILE_ROCTX_RANGE(_fd_profile_label.c_str())
+#define FD_PROFILE_MARK(msg) roctxMark(msg)
 
 #else
 
