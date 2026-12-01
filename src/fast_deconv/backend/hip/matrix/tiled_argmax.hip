@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <fast_deconv/matrix/tiled_argmax.hpp>
 #include <fd_backend/core/launch.hpp>
-#include <hipcub/block/block_reduce.hpp>
+#include <hipcub/hipcub.hpp>
 
 namespace {
 // Threads per block for the per-tile reduction. A block reduces its whole tile

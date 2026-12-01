@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <fast_deconv/core/exec_ctx.hpp>
 #include <fd_backend/core/hip_macros.hpp>
-#include <hipcub/device/device_reduce.hpp>
+#include <hipcub/hipcub.hpp>
 
 namespace fast_deconv::core {
 
