@@ -25,6 +25,8 @@ target_link_libraries(fast_deconv_benchmarks PRIVATE
 
 if(FAST_DECONV_WITH_CUDA)
   target_link_libraries(fast_deconv_benchmarks PRIVATE CUDA::cudart)
+elseif(FAST_DECONV_WITH_HIP)
+  target_link_libraries(fast_deconv_benchmarks PRIVATE hip::host)
 endif()
 
 target_include_directories(fast_deconv_benchmarks PRIVATE

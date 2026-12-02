@@ -61,12 +61,19 @@ def git_info() -> dict[str, Any]:
 
 
 def gpu_name(backend: str) -> str | None:
-    if backend != "cuda":
+    if backend == "cuda":
+        out = run_cmd_quiet(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
+        return out.splitlines()[0].strip() if out else None
+    if backend == "hip":
+        out = run_cmd_quiet(["rocm-smi", "--showproductname", "--csv"])
+        if out:
+            lines = [line.strip() for line in out.splitlines() if line.strip()]
+            if len(lines) >= 2:
+                parts = [p.strip() for p in lines[1].split(",") if p.strip()]
+                if len(parts) >= 2:
+                    return parts[-1]
         return None
-    out = run_cmd_quiet(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
-    if not out:
-        return None
-    return out.splitlines()[0].strip()
+    return None
 
 
 def benchmark_binary(backend: str, build_type: str) -> Path:
@@ -99,12 +106,7 @@ def execute_benchmarks(
         print(
             f"error: benchmark binary not found at {binary}\n"
             f"Build it first with:\n"
-            f"  conan install . -o fast-deconv/*:backend={backend} "
-            f"-o fast-deconv/*:with_benchmarks=True "
-            f"-c tools.build:skip_test=True -c \"&:tools.build:skip_test=False\" "
-            f"--build=missing -s build_type={build_type}\n"
-            f"  cmake --preset conan-{build_type.lower()}-backend_{backend}\n"
-            f"  cmake --build build/{build_type.lower()}-backend_{backend} --target fast_deconv_benchmarks -j",
+            f"  ./scripts/build.sh {backend} {build_type} --benchmarks",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -371,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_run = sub.add_parser("run", help="Run benchmarks and save JSON under bench_results/<backend>/runs/.")
-    p_run.add_argument("backend", choices=["host", "cuda"], help="Backend build to run.")
+    p_run.add_argument("backend", choices=["host", "cuda", "hip"], help="Backend build to run.")
     p_run.add_argument("--filter", dest="bench_filter", help="Google Benchmark --benchmark_filter regex.")
     p_run.add_argument("--repetitions", type=int, default=5, help="Number of repetitions (default: 5).")
     p_run.add_argument("--min-time", help="Forward to --benchmark_min_time (e.g. 0.1s or 1x).")
@@ -390,14 +392,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp = sub.add_parser("compare", help="Compare two benchmark JSON files (or baseline names).")
     p_cmp.add_argument("baseline", help="Baseline JSON path or saved baseline name (with --backend).")
     p_cmp.add_argument("candidate", help="Candidate JSON path or saved baseline name (with --backend).")
-    p_cmp.add_argument("--backend", choices=["host", "cuda"], help="Backend directory for resolving short names.")
+    p_cmp.add_argument("--backend", choices=["host", "cuda", "hip"], help="Backend directory for resolving short names.")
     p_cmp.add_argument("--threshold", type=float, default=5.0, help="Regression threshold in percent (default: 5.0).")
     p_cmp.add_argument("--cv-warn", type=float, default=5.0, help="Flag candidate CV above this percent (default: 5.0).")
     p_cmp.add_argument("--metric", choices=["median", "mean"], default="median", help="Aggregate metric (default: median).")
     p_cmp.add_argument("--filter", dest="bench_filter", help="Only compare benchmarks matching this regex.")
 
     p_chk = sub.add_parser("check", help="Run benchmarks and compare against a saved baseline.")
-    p_chk.add_argument("backend", choices=["host", "cuda"], help="Backend build to run.")
+    p_chk.add_argument("backend", choices=["host", "cuda", "hip"], help="Backend build to run.")
     p_chk.add_argument("--baseline", default="baseline", help="Baseline name or JSON path (default: baseline).")
     p_chk.add_argument("--threshold", type=float, default=5.0, help="Regression threshold in percent (default: 5.0).")
     p_chk.add_argument("--cv-warn", type=float, default=5.0, help="Flag candidate CV above this percent (default: 5.0).")
@@ -410,7 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("extra", nargs="*", help="Extra flags forwarded to fast_deconv_benchmarks (after --).")
 
     p_ls = sub.add_parser("list", help="List saved baselines and recent runs under bench_results/.")
-    p_ls.add_argument("backend", nargs="?", choices=["host", "cuda"], help="Optional backend filter.")
+    p_ls.add_argument("backend", nargs="?", choices=["host", "cuda", "hip"], help="Optional backend filter.")
 
     return parser
 
