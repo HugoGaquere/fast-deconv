@@ -15,6 +15,7 @@ add_executable(fast_deconv_benchmarks
   bench_mask.cpp
   bench_scales.cpp
   bench_psf_convolution.cpp
+  bench_ddmsc.cpp
 )
 
 target_link_libraries(fast_deconv_benchmarks PRIVATE
