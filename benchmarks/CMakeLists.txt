@@ -13,6 +13,8 @@ add_executable(fast_deconv_benchmarks
   bench_subtract.cpp
   bench_multi_frequency.cpp
   bench_mask.cpp
+  bench_scales.cpp
+  bench_psf_convolution.cpp
 )
 
 target_link_libraries(fast_deconv_benchmarks PRIVATE
