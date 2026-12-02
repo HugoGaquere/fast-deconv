@@ -7,6 +7,12 @@ find_package(benchmark CONFIG REQUIRED)
 #-------------------------------------------------------------------#
 add_executable(fast_deconv_benchmarks
   bench_main.cpp
+  bench_linalg.cpp
+  bench_matrix.cpp
+  bench_morphology.cpp
+  bench_subtract.cpp
+  bench_multi_frequency.cpp
+  bench_mask.cpp
 )
 
 target_link_libraries(fast_deconv_benchmarks PRIVATE
