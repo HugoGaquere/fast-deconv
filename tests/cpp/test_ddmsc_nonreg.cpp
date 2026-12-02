@@ -19,7 +19,7 @@ namespace ddmsc = fast_deconv::algorithm::ddmsc;
 
 namespace {
 
-constexpr int kScales = 4;
+constexpr int kScales = 5;
 
 struct cycle_result {
   common::convergence_status status;
@@ -31,12 +31,14 @@ struct cycle_result {
 };
 
 // Regenerate after an intentional change: run the test and paste the rows it prints.
-constexpr std::array<cycle_result, 5> kExpected = {{
-    {common::convergence_status::converged, 10, {2, 80, 2, 0}, 2.748056f, 0.08433038f, 482.72864},
-    {common::convergence_status::converged, 67, {57, 110, 36, 90}, 0.9711169f, 0.07559972f, 309.931593},
-    {common::convergence_status::converged, 139, {393, 748, 39, 73}, 0.6188014f, 0.07324928f, 380.704849},
-    {common::convergence_status::converged, 64, {43, 415, 14, 108}, 0.5710051f, 0.07210074f, 73.9196213},
-    {common::convergence_status::converged, 39, {10, 35, 12, 101}, 0.596601f, 0.07194155f, 10.7770987},
+constexpr std::array<cycle_result, 7> kExpected = {{
+    {common::convergence_status::converged, 16, {12, 23, 0, 0, 79}, 0.01503516f, 0.0003531751f, 1.56538102},
+    {common::convergence_status::converged, 25, {95, 38, 13, 32, 199}, 0.00381353f, 0.0001872995f, -0.469614992},
+    {common::convergence_status::converged, 62, {397, 124, 278, 287, 110}, 0.001022898f, 0.0001573367f, -1.36529971},
+    {common::convergence_status::converged, 80, {692, 754, 343, 41, 111}, 0.0008053961f, 0.0001532524f, 0.272505278},
+    {common::convergence_status::converged, 72, {109, 258, 91, 97, 77}, 0.0008136976f, 0.0001526893f, -1.37788178},
+    {common::convergence_status::converged, 64, {198, 528, 47, 42, 48}, 0.0008043978f, 0.0001523653f, -0.319832567},
+    {common::convergence_status::converged, 56, {80, 243, 18, 108, 75}, 0.000830467f, 0.0001520867f, -0.550601299},
 }};
 
 // Relative tolerance on the float metrics: backends and compilers round differently.
@@ -44,7 +46,7 @@ constexpr double kRelTol = 1e-4;
 
 }  // namespace
 
-TEST(DdmscNonReg, LofarLbaPointSourcesReplayMatchesExpected)
+TEST(DdmscNonReg, LofarHbaIc2476ReplayMatchesExpected)
 {
   const std::string dir = FAST_DECONV_NONREG_DUMP_DIR;
   ASSERT_TRUE(std::filesystem::exists(dir + "/init"))
@@ -89,9 +91,9 @@ TEST(DdmscNonReg, LofarLbaPointSourcesReplayMatchesExpected)
     for (std::size_t i = 0; i < r.n_components(); ++i) actual.coeff0_sum += r.coeffs.at(i * r.n_order);
 
     const auto& p = actual.components_per_scale;
-    std::printf("    {common::convergence_status::%s, %d, {%d, %d, %d, %d}, %.7gf, %.7gf, %.9g},\n",
+    std::printf("    {common::convergence_status::%s, %d, {%d, %d, %d, %d, %d}, %.7gf, %.7gf, %.9g},\n",
                 std::string(common::to_string(actual.status)).c_str(), actual.outer_iterations, p[0], p[1], p[2], p[3],
-                actual.final_flux, actual.final_rms, actual.coeff0_sum);
+                p[4], actual.final_flux, actual.final_rms, actual.coeff0_sum);
 
     const auto& e = kExpected.at(c);
     EXPECT_EQ(actual.status, e.status);

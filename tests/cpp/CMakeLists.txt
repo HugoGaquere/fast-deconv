@@ -59,7 +59,7 @@ target_include_directories(fast_deconv_nonreg_tests PRIVATE
 )
 
 target_compile_definitions(fast_deconv_nonreg_tests PRIVATE
-  FAST_DECONV_NONREG_DUMP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/lofar_lba_point_sources"
+  FAST_DECONV_NONREG_DUMP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/lofar_hba_ic2476"
 )
 
-gtest_discover_tests(fast_deconv_nonreg_tests PROPERTIES LABELS "NONREG" TIMEOUT 300)
+gtest_discover_tests(fast_deconv_nonreg_tests PROPERTIES LABELS "NONREG" TIMEOUT 600)
