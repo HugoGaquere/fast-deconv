@@ -42,7 +42,6 @@ common       subtract, multi_frequency, gain, mask,     deconvolution building b
              convergence, scales, psf_convolution
 linalg │ matrix │ morphology                           convolution, peak search and stats, dilation
 core                                                    execution model, array types, logging, profiling
-util                                                    CUDA helpers, beside core
 fd_backend   (cuda | hip | host)                        what differs between backends, under every layer
 ```
 
@@ -70,7 +69,6 @@ fast-deconv/
 - `morphology`: `binary_dilation`, `compute_mask_roi`, used only by the auto-mask.
 - `common`: the pieces algorithms are built from, each usable and tested on its own.
 - `algorithm`: one `<name>.hpp`/`<name>.cpp` pair per algorithm. Today only `ddmsc`.
-- `util`: CUDA-only helpers: `CHECK_CUDA`, `CUFFT_CALL`, `dump_npy`.
 
 A layer's code lives in `fast_deconv::<layer>`; each algorithm gets its own, `fast_deconv::algorithm::<name>`.
 
@@ -155,8 +153,8 @@ resolves to the selected backend. No `#ifdef` selects a backend. Code that diffe
 - **Declared once, defined per backend.** The public header declares the function, and each backend source under
   `src/fast_deconv/backend/<name>/` defines it. Example: `binary_dilation`.
 
-Only the backend directories (and the CUDA-only `util/`) mention CUDA, cuFFT, CUB, Thrust, HIP, hipFFT, hipCUB,
-rocThrust, OpenMP or DUCC. Nothing outside them has a `__global__` function or a `#pragma omp`.
+Only the backend directories mention CUDA, cuFFT, CUB, Thrust, HIP, hipFFT, hipCUB, rocThrust, OpenMP or DUCC. Nothing
+outside them has a `__global__` function or a `#pragma omp`.
 
 ### Simple kernels are written once, as generic sources
 

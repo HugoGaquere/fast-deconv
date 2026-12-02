@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <cub/device/device_reduce.cuh>
 #include <fast_deconv/core/exec_ctx.hpp>
-#include <fast_deconv/util/cuda_macros.hpp>
+#include <fd_backend/core/cuda_macros.hpp>
 
 namespace fast_deconv::core {
 

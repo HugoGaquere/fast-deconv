@@ -3,8 +3,7 @@
 #include <cuda_runtime_api.h>
 
 #include <cstdint>
-
-#include "fast_deconv/util/cuda_macros.hpp"
+#include <fd_backend/core/cuda_macros.hpp>
 
 namespace fast_deconv::core {
 

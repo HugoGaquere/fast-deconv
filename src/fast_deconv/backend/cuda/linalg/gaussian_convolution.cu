@@ -6,8 +6,8 @@
 #include <fast_deconv/linalg/fft.hpp>
 #include <fast_deconv/linalg/gaussian_convolution.hpp>
 #include <fast_deconv/linalg/linalg.hpp>
-#include <fast_deconv/util/cuda_macros.hpp>
-#include <fast_deconv/util/cufft_macros.hpp>
+#include <fd_backend/core/cuda_macros.hpp>
+#include <fd_backend/linalg/cufft_macros.hpp>
 
 namespace fast_deconv::linalg {
 
