@@ -13,12 +13,19 @@ class Recipe(ConanFile):
         "python_module": [True, False],
         "backend": ["cuda", "hip", "host"],
         "with_tests": [True, False],
+        "with_benchmarks": [True, False],
     }
-    default_options = {"python_module": False, "backend": "host", "with_tests": True}
+    default_options = {
+        "python_module": False,
+        "backend": "host",
+        "with_tests": True,
+        "with_benchmarks": False,
+    }
 
     options_descriptions = {
         "python_module": "Tells conan to adapt to the python module build",
         "with_tests": "Resolve C++ test dependencies and enable BUILD_TESTING",
+        "with_benchmarks": "Resolve Google Benchmark and enable FAST_DECONV_BUILD_BENCHMARKS",
         "backend": "Compute backend to build: cuda | hip | host. Drives FAST_DECONV_BACKEND "
                    "and whether emu is pulled in with its CUDA extension.",
     }
@@ -42,9 +49,19 @@ class Recipe(ConanFile):
             and not self.conf.get("tools.build:skip_test", default=False, check_type=bool)
         )
 
+    @property
+    def build_benchmarks(self):
+        return (
+            bool(self.options.with_benchmarks)
+            and not self.options.python_module
+            and not self.conf.get("tools.build:skip_test", default=False, check_type=bool)
+        )
+
     def build_requirements(self):
         if self.build_tests:
             self.test_requires("gtest/1.15.0")
+        if self.build_benchmarks:
+            self.test_requires("benchmark/1.10.0")
 
     def layout(self):
         if self.options.python_module:
@@ -64,4 +81,5 @@ class Recipe(ConanFile):
             tc = CMakeToolchain(self)
             tc.cache_variables["FAST_DECONV_BACKEND"] = str(self.options.backend)
             tc.cache_variables["BUILD_TESTING"] = self.build_tests
+            tc.cache_variables["FAST_DECONV_BUILD_BENCHMARKS"] = self.build_benchmarks
             tc.generate()

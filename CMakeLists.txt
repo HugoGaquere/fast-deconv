@@ -58,10 +58,12 @@ set(CMAKE_CUDA_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
 set(CMAKE_HIP_USE_RESPONSE_FILE_FOR_INCLUDES OFF)
 
 option(FAST_DECONV_BUILD_TOOLS "Build the replay executable" OFF)
+option(FAST_DECONV_BUILD_BENCHMARKS "Build the Google Benchmark suite" OFF)
 option(FAST_DECONV_WITH_PROFILER "Enable core/profiler.hpp: NVTX on cuda, ROCTX on hip, Tracy on host" OFF)
 if(SKBUILD)
-  # Disable C++ tests for Python builds, even if the cache previously enabled them.
+  # Disable C++ tests and benchmarks for Python builds, even if the cache previously enabled them.
   set(BUILD_TESTING OFF)
+  set(FAST_DECONV_BUILD_BENCHMARKS OFF)
 endif()
 include(CTest)
 
@@ -78,13 +80,19 @@ if(BUILD_TESTING)
 else()
   set(_fd_with_tests False)
 endif()
+if(FAST_DECONV_BUILD_BENCHMARKS)
+  set(_fd_with_benchmarks True)
+else()
+  set(_fd_with_benchmarks False)
+endif()
 list(APPEND CONAN_INSTALL_ARGS
   ${CONAN_ARGS}
   "--options=fast-deconv/*:python_module=${_fd_python_module}"
   "--options=fast-deconv/*:backend=${FAST_DECONV_BACKEND}"
   "--options=fast-deconv/*:with_tests=${_fd_with_tests}"
+  "--options=fast-deconv/*:with_benchmarks=${_fd_with_benchmarks}"
 )
-if(BUILD_TESTING)
+if(BUILD_TESTING OR FAST_DECONV_BUILD_BENCHMARKS)
   # Dependencies never build their own tests; `&:` scopes the second conf to this project.
   list(APPEND CONAN_INSTALL_ARGS "--conf=tools.build:skip_test=True" "--conf=&:tools.build:skip_test=False")
 endif()
@@ -390,4 +398,11 @@ endif()
 #-------------------------------------------------------------------#
 if(BUILD_TESTING AND NOT SKBUILD)
   add_subdirectory(tests/cpp)
+endif()
+
+#-------------------------------------------------------------------#
+# Benchmarks
+#-------------------------------------------------------------------#
+if(FAST_DECONV_BUILD_BENCHMARKS AND NOT SKBUILD)
+  add_subdirectory(benchmarks)
 endif()
