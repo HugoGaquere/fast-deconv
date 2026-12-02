@@ -248,6 +248,7 @@ them.
   `scripts/build.sh` keeps one tree per backend, `build/<build_type>-backend_<backend>`. Wheels are built with
   scikit-build-core, which reads `FAST_DECONV_BACKEND` from the environment. The library is static and linked into
   the Python extension.
-- **Verify:** `scripts/verify_all.sh` runs format, clang-tidy, build, tests, compute-sanitizer and ASan/UBSan.
+- **Verify:** `scripts/verify_all.sh` orchestrates standalone stage scripts under `scripts/`: `format.sh`,
+  `build.sh`, `tidy.sh`, `test.sh`, `memcheck.sh` (CUDA compute-sanitizer), and `sanitize.sh` (host ASan/UBSan).
 - **Debug on real data:** set `FAST_DECONV_DUMP` to capture a session's inputs to `.npy`, then replay it with
   `replay_ddmsc` (built with `FAST_DECONV_BUILD_TOOLS=ON`) under a debugger, nsys, ncu, rocprof or Tracy.

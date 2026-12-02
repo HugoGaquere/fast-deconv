@@ -33,8 +33,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: release, args: host -t }
-          - { name: sanitize, args: host RelWithDebInfo -t --sanitize }
+          - { name: release, build_args: host Release --tests, test_args: host Release }
+          - { name: sanitize, build_args: host RelWithDebInfo --tests --sanitize, test_args: host RelWithDebInfo --sanitize }
     env:
       CC: gcc-15
       CXX: g++-15
@@ -61,12 +61,15 @@ jobs:
         id: dump
         uses: actions/cache@v6
         with:
-          path: tests/data/lofar_lba_point_sources
+          path: tests/data/lofar_hba_ic2476
           key: nonreg-dump-${{ hashFiles('scripts/fetch_test_data.sh') }}
 
       - name: Fetch NONREG dump
         if: steps.dump.outputs.cache-hit != 'true'
         run: scripts/fetch_test_data.sh
 
-      - name: Build and test
-        run: scripts/build.sh ${{ matrix.args }}
+      - name: Build
+        run: scripts/build.sh ${{ matrix.build_args }}
+
+      - name: Test
+        run: scripts/test.sh ${{ matrix.test_args }}

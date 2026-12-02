@@ -57,7 +57,7 @@ Optional defaults, in `$(conan config home)/global.conf`:
 
 - `tools.cmake.cmaketoolchain:generator=Ninja`: use Ninja instead of Make.
 - `tools.build:skip_test=True`: don't fetch or build GoogleTest unless a command asks for it.
-  `scripts/build.sh -t` overrides it.
+  `scripts/build.sh --tests` overrides it.
 
 ### 3. The `cosmic` remote
 
@@ -228,22 +228,23 @@ C/C++ runtime must still be installed on the target machine.
 
 ### Building the C++ library
 
-`scripts/build.sh` configures and builds each backend in its own tree
-(`build/<build_type>-backend_<backend>`), so backends never overwrite each other.
+`scripts/build.sh` configures and compiles each backend in its own tree
+(`build/<build_type>-backend_<backend>`, or `build/<build_type>-sanitize-backend_<backend>` with
+`--sanitize`), so configurations never overwrite each other. It builds only and never runs tests.
 
 ```bash
 ./scripts/build.sh                # host, Release
 ./scripts/build.sh cuda           # cuda, Release
 ./scripts/build.sh hip            # hip, Release
-./scripts/build.sh all -t         # available backends, then run ctest
+./scripts/build.sh all --tests    # available backends, Release, including C++ tests
 ./scripts/build.sh cuda Debug     # other build types: Debug, RelWithDebInfo
-./scripts/build.sh -t=Mask        # build, then ctest -R Mask
 ./scripts/build.sh cuda --clean   # delete the tree, then rebuild from conan install
-./scripts/build.sh --help         # profiling and flame-graph options
+./scripts/build.sh --help         # profiling, flame-graph, sanitizer, and wheel options
 ```
 
-Conan and CMake configure run only on a fresh tree; later runs just build. Pass `--clean`
-after changing `conanfile.py`, the Conan profile, `-t`, `--profile` or `--flamegraph`.
+Conan and CMake configure run only when needed (fresh tree, or adding `--tests` to a tree built
+without tests). Pass `--clean` after changing `conanfile.py`, the Conan profile, `--profile`, or
+`--flamegraph`.
 
 To build without the script, run Conan and CMake directly:
 
@@ -278,23 +279,25 @@ The build produces `libfast_deconv.a`, plus `replay_ddmsc`,
 
 ### Tests
 
-The test suite is C++ only. Run it from a build tree built with `-t`:
+The test suite is C++ only. Build with `--tests`, then run with `scripts/test.sh` (or `ctest` directly):
 
 ```bash
-ctest --test-dir build/release-backend_host -L UNIT     # kernels checked against CPU oracles
-ctest --test-dir build/release-backend_host -L NONREG   # replay of a captured DDMSC session
+./scripts/test.sh host Release -L UNIT     # kernels checked against CPU oracles
+./scripts/test.sh host Release -L NONREG   # replay of a captured DDMSC session
+./scripts/test.sh all Release              # UNIT and NONREG on all available backends
+./scripts/test.sh host Release -R Mask     # filter tests by regex
 ```
 
-For the CUDA or HIP backend, use `build/release-backend_cuda` or `build/release-backend_hip` instead. Their test binaries need a GPU to run.
+Other standalone verification stages live in `scripts/` (`format.sh`, `tidy.sh`, `memcheck.sh`, `sanitize.sh`), and `scripts/verify_all.sh` runs all of them in sequence.
 
-The non-regression test replays the DDMSC session dumped in `tests/data/lofar_lba_point_sources/`, cycle by
+The non-regression test replays the DDMSC session dumped in `tests/data/lofar_hba_ic2476/`, cycle by
 cycle, and compares each cycle with the expected values in `tests/cpp/test_ddmsc_nonreg.cpp`: exit status,
 outer iterations, components per scale, final peak and rms, and the sum of the order-0 coefficients. The
-session is a simulated LOFAR LBA field of 9 point sources with direction-dependent gains: 975 × 975 px,
-6 bands, 9 facets, 4 scales.
+session is a real LOFAR HBA observation of the extended radio galaxy IC 2476 plus field point sources:
+2025 × 2025 px, 6 bands, 9 facets, 5 scales, 7 major cycles.
 
-The dump (244 MB) is not tracked by git. The test fails without it: run `scripts/fetch_test_data.sh`
-first, which downloads it from a GitHub release (126 MB) into `tests/data/lofar_lba_point_sources/`.
+The dump (1.4 GB) is not tracked by git. The test fails without it: run `scripts/fetch_test_data.sh`
+first, which downloads it from a GitHub release (699 MB) into `tests/data/lofar_hba_ic2476/`.
 
 After an intentional algorithmic change, run the test: it prints one row per cycle in the format of
 `kExpected`. Paste the rows, review the diff, and commit it.
@@ -321,12 +324,13 @@ pre-commit install
    - if nothing changes, the commit goes through;
    - if a file changes, the commit stops and the fixes are left unstaged. Review them with `git diff`,
      stage them with `git add -u`, and commit again.
-2. Build and test before pushing: `./scripts/build.sh host -t`. CI has no GPU, so after a change to GPU
-   code, also run `./scripts/verify_all.sh`, which covers available backends, compute-sanitizer (CUDA) and ASan/UBSan.
+2. Build and test before pushing: `./scripts/build.sh host --tests && ./scripts/test.sh host`. CI has no GPU, so
+   after a change to GPU code, also run `./scripts/verify_all.sh` (or individual stages: `format.sh`, `tidy.sh`,
+   `memcheck.sh`, `sanitize.sh`).
 3. Push. CI runs on pushes to `dev` and `main` and on pull requests into `main`:
    - `format`: the pre-commit hook on every file;
-   - `host (release)`: `./scripts/build.sh host -t`, which runs UNIT and NONREG;
-   - `host (sanitize)`: the same tests built with ASan and UBSan.
+   - `host (release)`: `scripts/build.sh host Release --tests` + `scripts/test.sh host Release` (UNIT and NONREG);
+   - `host (sanitize)`: the same tests built and run with `--sanitize` (ASan + UBSan).
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `feat(ddmsc): …`,
 `fix(build): …`, `test(nonreg): …`, `ci: …`.
