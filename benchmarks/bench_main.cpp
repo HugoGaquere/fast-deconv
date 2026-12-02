@@ -2,6 +2,8 @@
 
 #include <fast_deconv/core/logger.hpp>
 
+#include "helpers/bench_common.hpp"
+
 int main(int argc, char** argv)
 {
   // Suppress INFO banners (e.g., Ddmsc::run) so logging never skews timings or output.
