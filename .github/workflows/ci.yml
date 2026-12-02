@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: release, build_args: host Release --tests, test_args: host Release }
+          - { name: release, build_args: host Release --tests --benchmarks, test_args: host Release }
           - { name: sanitize, build_args: host RelWithDebInfo --tests --sanitize, test_args: host RelWithDebInfo --sanitize }
     env:
       CC: gcc-15

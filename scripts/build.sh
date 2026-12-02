@@ -18,6 +18,7 @@
 #   ./scripts/build.sh cuda Debug      # cuda, Debug
 #   ./scripts/build.sh host RelWithDebInfo  # host, Release code + debug info (MAQAO)
 #   ./scripts/build.sh all --tests     # build available backends including C++ tests
+#   ./scripts/build.sh all --benchmarks # build available backends including Google Benchmarks
 #   ./scripts/build.sh --flamegraph    # host, Release, with perf-friendly stacks
 #   ./scripts/build.sh --profile       # host, Release, Tracy client linked in
 #   ./scripts/build.sh cuda --profile  # cuda, Release, NVTX ranges compiled in
@@ -28,16 +29,16 @@
 #   ./scripts/build.sh host RelWithDebInfo --tests --sanitize  # isolated ASan + UBSan build
 #
 # conan install and cmake configure run only when needed (fresh tree, or adding
-# --tests to a tree previously built without tests). Pass --clean after changing
-# conanfile.py, the Conan profile, --profile, or --flamegraph.
+# --tests/--benchmarks to a tree previously built without them). Pass --clean
+# after changing conanfile.py, the Conan profile, --profile, or --flamegraph.
 #
 # --sanitize sets FAST_DECONV_SANITIZE=ON (ASan + UBSan on host code) and builds
 # into its own build/<type>-sanitize-backend_<backend> tree, reusing Conan's
 # generators from build/<type>-backend_<backend>/generators so plain builds are
 # never clobbered.
 #
-# --python builds the wheel instead of the C++ tree. --tests, --flamegraph,
-# --profile, and --sanitize do not apply to it.
+# --python builds the wheel instead of the C++ tree. --tests, --benchmarks,
+# --flamegraph, --profile, and --sanitize do not apply to it.
 #
 # --profile reuses the same tree as a plain build, so toggling it needs --clean. It
 # implies the --flamegraph flags: Tracy's sampler needs frame pointers, debug
@@ -57,6 +58,7 @@ cd "$REPO"
 BACKENDS=()
 BUILD_TYPE=Release
 BUILD_TESTS=0
+BUILD_BENCHMARKS=0
 BUILD_PYTHON=0
 BUILD_FLAMEGRAPH=0
 BUILD_PROFILE=0
@@ -69,13 +71,14 @@ for arg in "$@"; do
     all)           detect_all_backends; BACKENDS+=("${DETECTED_BACKENDS[@]}") ;;
     Release|Debug|RelWithDebInfo) BUILD_TYPE="$arg" ;;
     -t|--test|--tests) BUILD_TESTS=1 ;;
+    -b|--bench|--benchmarks) BUILD_BENCHMARKS=1 ;;
     -p|--python)   BUILD_PYTHON=1 ;;
     -f|--flamegraph) BUILD_FLAMEGRAPH=1 ;;
     --profile)     BUILD_PROFILE=1 ;;
     --sanitize)    BUILD_SANITIZE=1 ;;
     --clean)       CLEAN=1 ;;
-    -h|--help)     sed -n '3,51p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) echo "usage: $0 [host|cuda|hip|all]... [Release|Debug|RelWithDebInfo] [--tests|-t] [--flamegraph] [--profile] [--sanitize] [--python] [--clean]" >&2; exit 2 ;;
+    -h|--help)     sed -n '3,52p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    *) echo "usage: $0 [host|cuda|hip|all]... [Release|Debug|RelWithDebInfo] [--tests|-t] [--benchmarks|-b] [--flamegraph] [--profile] [--sanitize] [--python] [--clean]" >&2; exit 2 ;;
   esac
 done
 
@@ -86,8 +89,8 @@ if [ "$BUILD_PYTHON" -eq 1 ] && ! command -v uv >/dev/null; then
   exit 1
 fi
 
-if [ "$BUILD_PYTHON" -eq 1 ] && { [ "$BUILD_TESTS" -eq 1 ] || [ "$BUILD_FLAMEGRAPH" -eq 1 ] || [ "$BUILD_PROFILE" -eq 1 ] || [ "$BUILD_SANITIZE" -eq 1 ]; }; then
-  echo "--tests, --flamegraph, --profile, and --sanitize cannot be combined with --python" >&2
+if [ "$BUILD_PYTHON" -eq 1 ] && { [ "$BUILD_TESTS" -eq 1 ] || [ "$BUILD_BENCHMARKS" -eq 1 ] || [ "$BUILD_FLAMEGRAPH" -eq 1 ] || [ "$BUILD_PROFILE" -eq 1 ] || [ "$BUILD_SANITIZE" -eq 1 ]; }; then
+  echo "--tests, --benchmarks, --flamegraph, --profile, and --sanitize cannot be combined with --python" >&2
   exit 2
 fi
 
@@ -117,9 +120,14 @@ if [ "$BUILD_TYPE" = RelWithDebInfo ]; then
 fi
 
 CONAN_WITH_TESTS=False
+CONAN_WITH_BENCH=False
 CONAN_SKIP_TESTS=True
 if [ "$BUILD_TESTS" -eq 1 ]; then
   CONAN_WITH_TESTS=True
+  CONAN_SKIP_TESTS=False
+fi
+if [ "$BUILD_BENCHMARKS" -eq 1 ]; then
+  CONAN_WITH_BENCH=True
   CONAN_SKIP_TESTS=False
 fi
 
@@ -147,6 +155,8 @@ for BACKEND in "${BACKENDS[@]}"; do
     need_conan=1
   elif [ "$BUILD_TESTS" -eq 1 ] && [ ! -f "$GEN_DIR/GTestConfig.cmake" ]; then
     need_conan=1
+  elif [ "$BUILD_BENCHMARKS" -eq 1 ] && [ ! -f "$GEN_DIR/benchmark-config.cmake" ] && [ ! -f "$GEN_DIR/benchmarkConfig.cmake" ]; then
+    need_conan=1
   fi
 
   if [ "$need_conan" -eq 1 ]; then
@@ -155,6 +165,7 @@ for BACKEND in "${BACKENDS[@]}"; do
     # Dependencies never build their own tests; `&:` scopes the second -c to this project.
     conan install . -o "fast-deconv/*:backend=${BACKEND}" \
           -o "fast-deconv/*:with_tests=${CONAN_WITH_TESTS}" \
+          -o "fast-deconv/*:with_benchmarks=${CONAN_WITH_BENCH}" \
           -c tools.build:skip_test=True \
           -c "&:tools.build:skip_test=${CONAN_SKIP_TESTS}" \
           --build=missing "${CONAN_BUILD_TYPE_ARGS[@]}"
@@ -164,6 +175,8 @@ for BACKEND in "${BACKENDS[@]}"; do
   if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
     need_configure=1
   elif [ "$BUILD_TESTS" -eq 1 ] && grep -q '^BUILD_TESTING:BOOL=OFF$' "$BUILD_DIR/CMakeCache.txt"; then
+    need_configure=1
+  elif [ "$BUILD_BENCHMARKS" -eq 1 ] && grep -q '^FAST_DECONV_BUILD_BENCHMARKS:BOOL=OFF$' "$BUILD_DIR/CMakeCache.txt"; then
     need_configure=1
   fi
 
@@ -176,6 +189,7 @@ for BACKEND in "${BACKENDS[@]}"; do
           -DCMAKE_TOOLCHAIN_FILE="${REPO}/${GEN_DIR}/conan_toolchain.cmake" \
           -DFAST_DECONV_BACKEND="$BACKEND" \
           -DBUILD_TESTING="$BUILD_TESTS" \
+          -DFAST_DECONV_BUILD_BENCHMARKS="$BUILD_BENCHMARKS" \
           -DFAST_DECONV_BUILD_TOOLS=ON \
           -DFAST_DECONV_WITH_PROFILER="$CMAKE_WITH_PROFILER" \
           -DFAST_DECONV_SANITIZE="$CMAKE_SANITIZE" \

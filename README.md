@@ -236,14 +236,15 @@ C/C++ runtime must still be installed on the target machine.
 ./scripts/build.sh                # host, Release
 ./scripts/build.sh cuda           # cuda, Release
 ./scripts/build.sh hip            # hip, Release
-./scripts/build.sh all --tests    # available backends, Release, including C++ tests
+./scripts/build.sh all --tests       # available backends, Release, including C++ tests
+./scripts/build.sh all --benchmarks  # available backends, Release, including Google Benchmarks
 ./scripts/build.sh cuda Debug     # other build types: Debug, RelWithDebInfo
 ./scripts/build.sh cuda --clean   # delete the tree, then rebuild from conan install
 ./scripts/build.sh --help         # profiling, flame-graph, sanitizer, and wheel options
 ```
 
-Conan and CMake configure run only when needed (fresh tree, or adding `--tests` to a tree built
-without tests). Pass `--clean` after changing `conanfile.py`, the Conan profile, `--profile`, or
+Conan and CMake configure run only when needed (fresh tree, or adding `--tests`/`--benchmarks` to a tree
+built without them). Pass `--clean` after changing `conanfile.py`, the Conan profile, `--profile`, or
 `--flamegraph`.
 
 To build without the script, run Conan and CMake directly:
@@ -306,7 +307,7 @@ After an intentional algorithmic change, run the test: it prints one row per cyc
 ### Benchmarks
 
 The C++ Google Benchmark suite covers three tiers using backend-specific manual timing (CUDA events on the
-NULL stream for `cuda`, `std::chrono::steady_clock` for `host`):
+NULL stream for `cuda`, HIP events on the NULL stream for `hip`, `std::chrono::steady_clock` for `host`):
 
 - `Kernel/*`: individual kernels (`WeightedSum`, `GaussianConvForward`, `GaussianConvConvolve`, `FindPeak`,
   `MaxAndRms`, `TiledArgmaxFull`, `TiledArgmaxIncremental`, `BinaryDilation`, `ComputeMaskRoi`,
@@ -314,15 +315,12 @@ NULL stream for `cuda`, `std::chrono::steady_clock` for `host`):
 - `Stage/*`: composite DDMSC stages (`SelectBestScale`, `PsfConvolutionBuild`, `BuildAutoMask`)
 - `E2E/*`: synthetic end-to-end `Ddmsc::run`
 
-Build `fast_deconv_benchmarks` for a backend (`host` or `cuda`):
+Build `fast_deconv_benchmarks` for any backend (`host`, `cuda`, `hip`, or `all`):
 
 ```bash
-conan install . -o "fast-deconv/*:backend=cuda" \
-      -o "fast-deconv/*:with_benchmarks=True" \
-      -c tools.build:skip_test=True -c "&:tools.build:skip_test=False" \
-      --build=missing -s build_type=Release
-cmake --preset conan-release-backend_cuda
-cmake --build build/release-backend_cuda --target fast_deconv_benchmarks -j
+./scripts/build.sh cuda --benchmarks
+./scripts/build.sh hip --benchmarks
+./scripts/build.sh host --benchmarks
 ```
 
 Run directly with any Google Benchmark filter, or use `scripts/bench.py` to save local baselines in
@@ -332,7 +330,7 @@ Run directly with any Google Benchmark filter, or use `scripts/bench.py` to save
 # Run a filtered sweep directly
 ./build/release-backend_cuda/benchmarks/fast_deconv_benchmarks --benchmark_filter="^Kernel/WeightedSum/"
 
-# Record a baseline (5 repetitions, median + CV stored as JSON in bench_results/cuda/baseline.json)
+# Record a baseline (5 repetitions, median + CV stored as JSON in bench_results/<backend>/baseline.json)
 ./scripts/bench.py run cuda --save-baseline
 
 # After a code change, re-run and fail (exit 1) on regressions > 5%

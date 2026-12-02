@@ -5,7 +5,7 @@
 #
 # Thin orchestrator that calls each standalone stage script in order:
 #   1. scripts/format.sh    — clang-format changed C/C++/CUDA/HIP files
-#   2. scripts/build.sh     — configure and compile Release (+ tests)
+#   2. scripts/build.sh     — configure and compile Release (+ tests, benchmarks)
 #   3. scripts/tidy.sh      — clang-tidy on changed TUs (advisory)
 #   4. scripts/test.sh      — UNIT + NONREG tests
 #   5. scripts/memcheck.sh  — CUDA compute-sanitizer (memcheck + racecheck)
@@ -59,7 +59,7 @@ banner "1/6  format"
 "$S/format.sh"
 
 banner "2/6  build Release"
-"$S/build.sh" "${BACKENDS[@]}" Release --tests
+"$S/build.sh" "${BACKENDS[@]}" Release --tests --benchmarks
 
 banner "3/6  clang-tidy (advisory)"
 if ((RUN_TIDY)); then
