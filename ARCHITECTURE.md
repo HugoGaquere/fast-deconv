@@ -58,7 +58,8 @@ fast-deconv/
 ├── src/replay_ddmsc.cpp              replays a FAST_DECONV_DUMP session in C++
 ├── tests/cpp/                        GoogleTest: UNIT and NONREG
 ├── tests/data/                       non-regression dump
-├── scripts/                          build and verification, not part of the library
+├── benchmarks/                       Google Benchmark suite (Kernel, Stage, E2E) and per-backend bench_timer.hpp
+├── scripts/                          build, benchmark tracking and verification, not part of the library
 └── cmake/                            Conan provider, wheel runtime bundling
 ```
 
@@ -241,6 +242,9 @@ them.
 | `linalg/gaussian_convolution.hpp`, `linalg/fft.hpp` | `gaussian_convolution_ctx` and its FFT types |
 | `matrix/tiled_argmax_impl.hpp` | the tile cache, checked by `tiled_argmax_backend` |
 | `matrix/stats_types.hpp` | the stats reduction types |
+
+To support benchmarks on a new backend (e.g. HIP), also add `benchmarks/backend/<name>/bench_timer.hpp`
+modeling `bench_timer_backend` (default-constructible with `start()` and `stop_seconds()`).
 
 ## Tooling
 

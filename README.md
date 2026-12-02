@@ -266,16 +266,17 @@ Conan only supplies the dependencies. This recipe does not package the library.
 | `FAST_DECONV_BACKEND` | `host` | `cuda`, `hip`, or `host` (CPU) |
 | `FAST_DECONV_BUILD_TOOLS` | `OFF` | Build the `replay_ddmsc` tool (`build.sh` turns it on) |
 | `BUILD_TESTING` | set by Conan | Build the GoogleTest suites |
+| `FAST_DECONV_BUILD_BENCHMARKS` | `OFF` | Build the Google Benchmark suite (`fast_deconv_benchmarks`) |
 | `FAST_DECONV_WITH_PROFILER` | `OFF` | NVTX ranges (cuda), ROCTX ranges (hip), or Tracy client (host) |
 | `FAST_DECONV_SANITIZE` | `OFF` | ASan + UBSan on host code |
 
 To leave out the tests and their dependencies, pass
 `-o "fast-deconv/*:with_tests=False"` or `-c tools.build:skip_test=True` to
 `conan install`. If you configure with Conan's toolchain file instead of its
-preset, also pass `-DBUILD_TESTING=OFF`. Python builds never include the tests.
+preset, also pass `-DBUILD_TESTING=OFF`. Python builds never include tests or benchmarks.
 
 The build produces `libfast_deconv.a`, plus `replay_ddmsc`,
-`fast_deconv_unit_tests` and `fast_deconv_nonreg_tests` when they are enabled.
+`fast_deconv_unit_tests`, `fast_deconv_nonreg_tests`, and `fast_deconv_benchmarks` when they are enabled.
 
 ### Tests
 
@@ -301,6 +302,46 @@ first, which downloads it from a GitHub release (699 MB) into `tests/data/lofar_
 
 After an intentional algorithmic change, run the test: it prints one row per cycle in the format of
 `kExpected`. Paste the rows, review the diff, and commit it.
+
+### Benchmarks
+
+The C++ Google Benchmark suite covers three tiers using backend-specific manual timing (CUDA events on the
+NULL stream for `cuda`, `std::chrono::steady_clock` for `host`):
+
+- `Kernel/*`: individual kernels (`WeightedSum`, `GaussianConvForward`, `GaussianConvConvolve`, `FindPeak`,
+  `MaxAndRms`, `TiledArgmaxFull`, `TiledArgmaxIncremental`, `BinaryDilation`, `ComputeMaskRoi`,
+  `Subtract2D`, `Subtract2DThreshold`, `Subtract3D`, `FitCoefficients`, `CombineScaleMasks`)
+- `Stage/*`: composite DDMSC stages (`SelectBestScale`, `PsfConvolutionBuild`, `BuildAutoMask`)
+- `E2E/*`: synthetic end-to-end `Ddmsc::run`
+
+Build `fast_deconv_benchmarks` for a backend (`host` or `cuda`):
+
+```bash
+conan install . -o "fast-deconv/*:backend=cuda" \
+      -o "fast-deconv/*:with_benchmarks=True" \
+      -c tools.build:skip_test=True -c "&:tools.build:skip_test=False" \
+      --build=missing -s build_type=Release
+cmake --preset conan-release-backend_cuda
+cmake --build build/release-backend_cuda --target fast_deconv_benchmarks -j
+```
+
+Run directly with any Google Benchmark filter, or use `scripts/bench.py` to save local baselines in
+`bench_results/` (gitignored) and flag regressions:
+
+```bash
+# Run a filtered sweep directly
+./build/release-backend_cuda/benchmarks/fast_deconv_benchmarks --benchmark_filter="^Kernel/WeightedSum/"
+
+# Record a baseline (5 repetitions, median + CV stored as JSON in bench_results/cuda/baseline.json)
+./scripts/bench.py run cuda --save-baseline
+
+# After a code change, re-run and fail (exit 1) on regressions > 5%
+./scripts/bench.py check cuda --threshold 5.0
+
+# Compare any two saved JSON files or list recorded runs
+./scripts/bench.py compare bench_results/cuda/baseline.json bench_results/cuda/runs/<run>.json
+./scripts/bench.py list
+```
 
 ## Architecture
 
@@ -355,6 +396,7 @@ fast-deconv builds on:
 - [DUCC](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 - [Tracy](https://github.com/wolfpld/tracy)
 - [GoogleTest](https://github.com/google/googletest)
+- [Google Benchmark](https://github.com/google/benchmark)
 
 ## License
 
