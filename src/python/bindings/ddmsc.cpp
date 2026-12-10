@@ -41,6 +41,7 @@ void bind_ddmsc(py::module_& m)
       .value("max_iterations", fast_deconv::common::convergence_status::max_iterations)
       .value("all_scales_stalled", fast_deconv::common::convergence_status::all_scales_stalled)
       .value("no_components", fast_deconv::common::convergence_status::no_components)
+      .value("below_snr_floor", fast_deconv::common::convergence_status::below_snr_floor)
       .finalize();
 
   py::class_<ddmsc::ddmsc_result>(ddmsc_module, "DDMSCResult")
@@ -75,7 +76,15 @@ void bind_ddmsc(py::module_& m)
           py::keep_alive<1, 6>(),  // scale_bias
           py::keep_alive<1, 7>())  // map_pixel_facet
       .def("run", &ddmsc::Ddmsc::run, py::arg("dirty"), py::arg("jones_norm"), py::arg("weights_freq"),
-           R"pbdoc(Run the DDMSC minor-cycle loop with stall/divergence checks.)pbdoc");
+           R"pbdoc(Run the DDMSC minor-cycle loop with stall/divergence checks.)pbdoc")
+      .def("set_local_rms", &ddmsc::Ddmsc::set_local_rms, py::arg("noise"), py::arg("decimation"),
+           py::arg("median"), py::arg("strength"),
+           R"pbdoc(Set the (decimated) local noise map that down-weights noisy peaks in scale selection.
+The map is copied.)pbdoc")
+      .def("clear_local_rms", &ddmsc::Ddmsc::clear_local_rms, R"pbdoc(Turn local-rms weighting off.)pbdoc")
+      .def("set_snr_mask", &ddmsc::Ddmsc::set_snr_mask, py::arg("snr_mask"),
+           R"pbdoc(Set the local S/N floor mask (true = below floor), merged with the external mask.)pbdoc")
+      .def("clear_snr_mask", &ddmsc::Ddmsc::clear_snr_mask, R"pbdoc(Turn the S/N floor mask off.)pbdoc");
 
   // Python names differ for max_sub_iteration, stall_threshold, auto_mask and force_auto_mask.
   bind_param<&ddmsc::params::clean_negative>(cls, "clean_negative");

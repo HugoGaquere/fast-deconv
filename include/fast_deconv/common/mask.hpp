@@ -56,4 +56,15 @@ void build_auto_mask(const core::exec_ctx& ctx, const std::vector<core::index2d>
 void combine_scale_masks(const core::exec_ctx& ctx, core::span3d<const bool> mask_per_scale,
                          const std::vector<int>& scales, core::span2d<bool> out);
 
+/**
+ * @brief Pixel-wise union of two masks: out = a || b (true = masked).
+ *
+ * @param[in]  ctx  Execution context.
+ * @param[in]  a    (nrow, ncol) bool, device.
+ * @param[in]  b    (nrow, ncol) bool, device.
+ * @param[out] out  (nrow, ncol) bool, device, written entirely. May alias @p a or @p b.
+ */
+void merge_masks(const core::exec_ctx& ctx, core::span2d<const bool> a, core::span2d<const bool> b,
+                 core::span2d<bool> out);
+
 }  // namespace fast_deconv::common

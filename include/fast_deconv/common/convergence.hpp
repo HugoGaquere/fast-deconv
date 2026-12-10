@@ -12,6 +12,7 @@ enum class convergence_status {
   max_iterations,      // minor-iteration budget spent
   all_scales_stalled,  // every scale retired by the stall tracker
   no_components,       // the last scale selection found nothing to subtract
+  below_snr_floor,     // every pixel is masked by the local S/N floor; nothing left to clean
 };
 
 /// Lower-case name of @p status, as logged.

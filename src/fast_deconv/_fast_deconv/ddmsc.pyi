@@ -14,6 +14,7 @@ class ConvergenceStatus(enum.Enum):
     max_iterations = 3
     all_scales_stalled = 4
     no_components = 5
+    below_snr_floor = 6
 class DDMSC:
     auto_mask: bool
     clean_negative: bool
@@ -39,6 +40,29 @@ class DDMSC:
     ) -> DDMSCResult:
         """
         Run the DDMSC minor-cycle loop with stall/divergence checks.
+        """
+    def set_local_rms(
+        self,
+        noise: npt.NDArray[np.float32],
+        decimation: typing.SupportsIndex,
+        median: typing.SupportsFloat,
+        strength: typing.SupportsFloat,
+    ) -> None:
+        """
+        Set the (decimated) local noise map that down-weights noisy peaks in scale selection.
+        The map is copied.
+        """
+    def clear_local_rms(self) -> None:
+        """
+        Turn local-rms weighting off.
+        """
+    def set_snr_mask(self, snr_mask: npt.NDArray[np.bool_]) -> None:
+        """
+        Set the local S/N floor mask (true = below floor), merged with the external mask.
+        """
+    def clear_snr_mask(self) -> None:
+        """
+        Turn the S/N floor mask off.
         """
     @property
     def auto_mask_peak_threshold(self) -> float | None:

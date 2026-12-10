@@ -141,4 +141,16 @@ void combine_scale_masks(const core::exec_ctx& ctx, core::span3d<const bool> mas
   });
 }
 
+void merge_masks(const core::exec_ctx& ctx, core::span2d<const bool> a, core::span2d<const bool> b,
+                 core::span2d<bool> out)
+{
+  FD_PROFILE_FN();
+  assert(a.is_exhaustive() && b.is_exhaustive() && out.is_exhaustive());
+  assert(a.extents() == b.extents() && a.extents() == out.extents());
+  const bool* pa = a.data_handle();
+  const bool* pb = b.data_handle();
+  bool* po = out.data_handle();
+  core::for_each_index(ctx, core::count(out), [=] FD_HOST_DEVICE(std::int64_t i) { po[i] = pa[i] || pb[i]; });
+}
+
 }  // namespace fast_deconv::common

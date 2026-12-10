@@ -105,6 +105,13 @@ struct run_workspace {
   }
 };
 
+// External mask, OR'd with the local S/N mask when one is set.
+core::span2d<const bool> base_mask(const context& ctx)
+{
+  if (ctx.snr_mask) return core::span2d<const bool>(*ctx.snr_mask);
+  return core::span2d<const bool>(ctx.mask);
+}
+
 // Per-scale masks around every component so far, previous calls included.
 core::cont3d<bool> build_scale_mask(const context& ctx, const ddmsc_result& result,
                                     core::span1d<const float> weights_freq, std::int64_t nrow, std::int64_t ncol)
@@ -121,7 +128,7 @@ core::cont3d<bool> build_scale_mask(const context& ctx, const ddmsc_result& resu
   all_scales.insert(all_scales.end(), result.scales.begin(), result.scales.end());
 
   common::build_auto_mask(ctx.exec, all_coords, all_scales, central_facet_psfs, weights_freq, ctx.scale_sigmas,
-                          ctx.mask, mask_per_scale);
+                          base_mask(ctx), mask_per_scale);
   return mask_per_scale;
 }
 
@@ -236,7 +243,19 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
   const core::span2d<float> mean_residual(ws.mean_residual_buf);
   linalg::weighted_sum(ctx.exec, dirty, weights_freq, mean_residual);
 
-  auto [track_flux, track_rms] = matrix::max_and_rms(ctx.exec, mean_residual, ctx.mask, p.clean_negative);
+  const core::span2d<const bool> run_mask = base_mask(ctx);
+  auto [track_flux, track_rms] = matrix::max_and_rms(ctx.exec, mean_residual, run_mask, p.clean_negative);
+
+  // The S/N mask hides every pixel: nothing to clean this major cycle.
+  if (ctx.snr_mask && track_flux == -INFINITY && std::isfinite(track_rms)) {
+    FD_LOG_INFO("run_ddmsc: every pixel is below the local S/N floor (rms={:.8f}), stopping", track_rms);
+    ddmsc_result empty{0};
+    empty.initial_flux = empty.final_flux = track_flux;
+    empty.initial_rms = empty.final_rms = track_rms;
+    empty.stop_flux = track_flux;
+    empty.status = common::convergence_status::below_snr_floor;
+    return empty;
+  }
 
   // A previous major cycle overflowed.
   if (!std::isfinite(track_flux) || !std::isfinite(track_rms))
@@ -260,8 +279,8 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
   result.initial_rms = track_rms;
   int last_selected_scale = -1;
   // Switched to the auto-mask once, when it engages.
-  core::span3d<const bool> scale_masks(ctx.mask.data_handle(), 1, ctx.mask.extent(0), ctx.mask.extent(1));
-  core::span2d<const bool> stats_mask = ctx.mask;
+  core::span3d<const bool> scale_masks(run_mask.data_handle(), 1, run_mask.extent(0), run_mask.extent(1));
+  core::span2d<const bool> stats_mask = run_mask;
 
   ctx.exec.wait();
   while (!deconv_convergence.should_stop()) {
@@ -290,7 +309,7 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
     }
     const common::scale_result selected =
         common::select_best_scale(ctx.exec, ws.scale_conv, mean_residual, ctx.scale_sigmas, ctx.scale_bias, retired,
-                                  scale_masks, p.clean_negative);
+                                  scale_masks, p.clean_negative, ctx.local_rms());
     const int selected_scale_idx = selected.scale;
 
     const int n_clean_iter =
@@ -334,7 +353,7 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
 
   const int total_iterations = deconv_convergence.iteration();
   result.set_coeffs(ctx.cube_exec, core::span2d<const float>{ws.all_coeffs.data_handle(), total_iterations, n_order});
-  const auto final_stats = matrix::max_and_rms(ctx.exec, mean_residual, ctx.mask, p.clean_negative);
+  const auto final_stats = matrix::max_and_rms(ctx.exec, mean_residual, run_mask, p.clean_negative);
   result.final_flux = final_stats.max;
   result.final_rms = final_stats.rms;
   result.stop_flux = stop_flux;
@@ -385,5 +404,47 @@ ddmsc_result Ddmsc::run(core::host_span3d<float> dirty, core::host_span3d<const 
       static_cast<double>(ctx.resources.pool_peak_used_bytes()) / mib);
   return result;
 }
+
+void Ddmsc::set_local_rms(core::host_span2d<const float> noise, std::int64_t decimation, float median, float strength)
+{
+  if (decimation < 1) throw std::invalid_argument("set_local_rms: decimation must be >= 1");
+  if (noise.extent(0) < 1 || noise.extent(1) < 1) throw std::invalid_argument("set_local_rms: empty noise map");
+  // Degenerate map or no weighting: feature off, like WSCMS2.
+  if (!std::isfinite(median) || median <= 0.F || !std::isfinite(strength) || strength <= 0.F) {
+    clear_local_rms();
+    return;
+  }
+  ctx.local_rms_map.resize(core::narrow<std::size_t>(noise.extent(0) * noise.extent(1)));
+  for (std::int64_t r = 0; r < noise.extent(0); r++)
+    for (std::int64_t c = 0; c < noise.extent(1); c++)
+      ctx.local_rms_map[core::narrow<std::size_t>(r * noise.extent(1) + c)] = noise(r, c);
+  ctx.local_rms_nrow = noise.extent(0);
+  ctx.local_rms_ncol = noise.extent(1);
+  ctx.local_rms_decimation = decimation;
+  ctx.local_rms_median = median;
+  ctx.local_rms_strength = strength;
+}
+
+void Ddmsc::clear_local_rms()
+{
+  ctx.local_rms_map.clear();
+  ctx.local_rms_nrow = ctx.local_rms_ncol = 0;
+  ctx.local_rms_decimation = 1;
+  ctx.local_rms_median = ctx.local_rms_strength = 0.F;
+}
+
+void Ddmsc::set_snr_mask(core::host_span2d<const bool> snr_mask)
+{
+  if (snr_mask.extent(0) != ctx.dirty_nrow || snr_mask.extent(1) != ctx.dirty_ncol)
+    throw std::invalid_argument(fmt::format("set_snr_mask: shape ({}, {}) does not match the dirty image ({}, {})",
+                                            snr_mask.extent(0), snr_mask.extent(1), ctx.dirty_nrow, ctx.dirty_ncol));
+  auto merged = ctx.exec.alloc_mdcontainer<bool>(ctx.dirty_nrow, ctx.dirty_ncol);
+  auto staged = ctx.exec.stage(snr_mask);  // host backend borrows; merged before returning
+  common::merge_masks(ctx.exec, ctx.mask, staged, merged);
+  ctx.exec.wait();
+  ctx.snr_mask = std::move(merged);
+}
+
+void Ddmsc::clear_snr_mask() { ctx.snr_mask.reset(); }
 
 }  // namespace fast_deconv::algorithm::ddmsc

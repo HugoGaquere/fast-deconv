@@ -20,6 +20,8 @@ std::string_view to_string(convergence_status status)
       return "all_scales_stalled";
     case convergence_status::no_components:
       return "no_components";
+    case convergence_status::below_snr_floor:
+      return "below_snr_floor";
   }
   return "unknown";
 }

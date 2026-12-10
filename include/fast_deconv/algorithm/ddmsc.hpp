@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fast_deconv/common/convergence.hpp>
+#include <fast_deconv/common/scales.hpp>
 #include <fast_deconv/core/exec_ctx.hpp>
 #include <fast_deconv/core/index.hpp>
 #include <fast_deconv/core/memory_types.hpp>
@@ -66,6 +67,25 @@ struct context {
 
   std::vector<core::index2d> historical_peak_coords;  // across runs; feeds the auto-mask
   std::vector<int> historical_scales;                 // scale of each historical component
+
+  // Noise inputs set once per major cycle (WSCMS2 LocalRMS / LocalRMSSig); both off by default.
+  std::vector<float> local_rms_map;  // decimated local noise map, host, row-major
+  std::int64_t local_rms_nrow = 0;
+  std::int64_t local_rms_ncol = 0;
+  std::int64_t local_rms_decimation = 1;
+  float local_rms_median = 0.F;
+  float local_rms_strength = 0.F;
+  std::optional<core::cont2d<bool>> snr_mask;  // mask || below-S/N pixels; used instead of mask when set
+
+  /// Scale-selection weight from the local noise map (inactive when no map is set).
+  [[nodiscard]] common::local_rms_weight local_rms() const
+  {
+    if (local_rms_map.empty()) return {};
+    return {.noise = core::host_span2d<const float>(local_rms_map.data(), local_rms_nrow, local_rms_ncol),
+            .decimation = local_rms_decimation,
+            .median = local_rms_median,
+            .strength = local_rms_strength};
+  }
 
   /**
    * @brief Stages the run-constant inputs and copies the scale sigmas.
@@ -205,6 +225,36 @@ struct Ddmsc {
    */
   ddmsc_result run(core::host_span3d<float> dirty, core::host_span3d<const float> jones_norm,
                    core::host_span1d<const float> weights_freq);
+
+  /**
+   * @brief Set the local noise map that down-weights noisy peaks during scale selection (WSCMS2 LocalRMS).
+   *
+   * Only the choice of scale and peak is weighted: the clean loop, stop flux and subtraction are not.
+   * A candidate peak's biased value is divided by min(noise/median, 8)^strength where that ratio exceeds 1.
+   *
+   * @param[in] noise       Local noise map, host, decimated by `decimation` along both axes. Copied.
+   * @param[in] decimation  Dirty pixels per noise-map pixel along each axis (>= 1).
+   * @param[in] median      Median of the noise map; <= 0 or non-finite turns the weighting off.
+   * @param[in] strength    Exponent on the noise ratio; <= 0 turns the weighting off.
+   */
+  void set_local_rms(core::host_span2d<const float> noise, std::int64_t decimation, float median, float strength);
+
+  /// @brief Turn the local noise weighting off.
+  void clear_local_rms();
+
+  /**
+   * @brief Block pixels below the local S/N floor for whole runs (WSCMS2 LocalRMSSig).
+   *
+   * The mask is OR-ed with the external mask and hides pixels from peak search, scale selection,
+   * the auto-mask and the peak statistics (the robust rms still uses every pixel). When nothing is
+   * left unmasked, run() returns at once with status below_snr_floor.
+   *
+   * @param[in] snr_mask  Host, (dirty_nrow, dirty_ncol), true = below the floor. Copied.
+   */
+  void set_snr_mask(core::host_span2d<const bool> snr_mask);
+
+  /// @brief Remove the S/N floor mask.
+  void clear_snr_mask();
 };
 
 }  // namespace fast_deconv::algorithm::ddmsc

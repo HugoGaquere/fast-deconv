@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <emu/submdspan.hpp>
 #include <fast_deconv/common/scales.hpp>
 #include <fast_deconv/core/exec_ctx.hpp>
@@ -12,10 +14,21 @@
 
 namespace fast_deconv::common {
 
+float local_rms_weight::divisor(std::int64_t index, std::int64_t ncol) const
+{
+  if (!active() || index < 0 || ncol <= 0) return 1.F;
+  const std::int64_t dec = std::max<std::int64_t>(decimation, 1);
+  const std::int64_t r = std::clamp<std::int64_t>((index / ncol) / dec, 0, noise.extent(0) - 1);
+  const std::int64_t c = std::clamp<std::int64_t>((index % ncol) / dec, 0, noise.extent(1) - 1);
+  const float ratio = noise(r, c) / median;
+  if (!std::isfinite(ratio) || !(ratio > 1.F)) return 1.F;
+  return std::pow(std::min(ratio, cap), strength);
+}
+
 scale_result select_best_scale(const core::exec_ctx& ctx, const linalg::gaussian_convolution_ctx& conv_ctx,
                                core::span2d<const float> dirty, const std::vector<float>& sigmas,
                                core::host_span1d<const float> bias, const std::vector<int>& retired,
-                               core::span3d<const bool> mask, bool absolute)
+                               core::span3d<const bool> mask, bool absolute, const local_rms_weight& weight)
 {
   FD_PROFILE_FN();
 
@@ -34,9 +47,11 @@ scale_result select_best_scale(const core::exec_ctx& ctx, const linalg::gaussian
   int best_scale = -1;
   matrix::peak best_peak{};
   float best_biased = -std::numeric_limits<float>::infinity();
-  // Strictly greater, so the lowest scale wins a tie and a NaN peak loses.
+  // Strictly greater, so the lowest scale wins a tie and a NaN peak loses. The local-noise weight only re-ranks
+  // the candidates; the returned peak keeps its unweighted value.
+  const std::int64_t ncol = dirty.extent(1);
   const auto is_better = [&](int s, matrix::peak p) {
-    const float biased = p.value * bias(s);
+    const float biased = p.value * bias(s) / weight.divisor(p.index, ncol);
     if (!(biased > best_biased)) return false;
     best_biased = biased;
     best_scale = s;
