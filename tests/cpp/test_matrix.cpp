@@ -72,6 +72,35 @@ TEST_F(MaxAndRms, UseAbsRanksByMagnitude)
   EXPECT_FLOAT_EQ(matrix::max_and_rms(sr, stage_img(sr), stage_mask(sr), /*use_abs=*/true).max, 4.0f);
 }
 
+// Gaussian noise plus a few bright sources
+// the robust rms tracks the noise, while the std is more affected by the bright sources.
+class MaxAndRmsNoise : public fdtest::BackendTest {};
+
+TEST_F(MaxAndRmsNoise, RobustRmsTracksNoiseNotSources)
+{
+  constexpr int nrow = 256, ncol = 300;  // > kRobustRmsSamples pixels, so the sampling path is exercised
+  constexpr float sigma = 0.01f;
+  std::mt19937 rng(11);
+  std::vector<float> img(static_cast<std::size_t>(nrow) * ncol, 0.0f);
+  fdtest::add_normal_noise(rng, img, sigma);
+
+  // Bright blocks covering ~5% of the image.
+  for (int b = 0; b < 12; ++b)
+    for (int r = 0; r < 16; ++r)
+      for (int c = 0; c < 20; ++c) img.at(flat(10 + (b % 4) * 60 + r, 10 + (b / 4) * 90 + c, ncol)) += 5.0f;
+
+  auto mask = std::make_unique<bool[]>(img.size());
+
+  const auto sr = res().make_ctx();
+  const auto d_img = sr.stage(core::host_span2d<const float>(img.data(), nrow, ncol));
+  const auto d_mask = sr.stage(core::host_span2d<const bool>(mask.get(), nrow, ncol));
+  const auto [max, rms] = matrix::max_and_rms(sr, d_img, d_mask, /*use_abs=*/false);
+
+  EXPECT_GT(max, 4.9f);
+  EXPECT_NEAR(rms, sigma, 0.1f * sigma);
+  EXPECT_GT(fdtest::std_all(img), 50.0f * sigma);
+}
+
 // ============================================================================
 // find_peak: argmax under a peak_criterion, carrying the signed pixel
 // ============================================================================

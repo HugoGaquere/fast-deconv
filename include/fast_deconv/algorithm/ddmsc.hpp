@@ -21,13 +21,13 @@ struct params {
   int max_iteration = 1000;        // total minor iterations across all scale selections
   float divergence_factor = 2.0f;  // flux growth ratio that counts as divergence
 
-  // Every "rms" in this file is the standard deviation of the mean residual over all pixels (see
-  // matrix::stats_result::rms), not its root mean square.
+  // Every "rms" in this file is the robust (MAD-clipped, sampled) noise estimate of the mean residual over all
+  // pixels (see matrix::stats_result::rms), not its root mean square.
 
   // stopping criterion: stop_flux = max(flux_threshold, rms_factor*rms, peak_factor*peak, sidelobe_coeff*peak)
-  // computed once per call from the initial peak/standard deviation of the mean residual
+  // computed once per call from the initial peak/robust rms of the mean residual
   float flux_threshold = 0.0f;       // absolute floor below which to stop
-  float stop_rms_factor = 0.0f;      // weights the initial standard deviation in the stop-flux composition
+  float stop_rms_factor = 0.0f;      // weights the initial robust rms in the stop-flux composition
   float stop_peak_factor = 0.0f;     // weights initial peak in the stop-flux composition
   float stop_cycle_factor = 0.0f;    // 0 disables the sidelobe contribution
   float stop_sidelobe_level = 0.0f;  // PSF sidelobe level used in the sidelobe term
@@ -39,7 +39,7 @@ struct params {
   int max_clean_iteration = 1000;  // sub-minor loop iterations per scale selection
 
   // scales params
-  // Relative standard deviation change between outer iterations below which the selected scale takes a stall strike;
+  // Relative robust-rms change between outer iterations below which the selected scale takes a stall strike;
   // a strike-free iteration resets its count. More than 5 consecutive strikes retire the scale.
   float scale_stall_threshold = 1e-5f;
   bool enable_auto_mask = false;        // master switch for auto-masking
@@ -48,7 +48,7 @@ struct params {
   // Auto-masking engages once the residual peak drops to the threshold. The peak threshold wins when both are
   // set; with neither, the threshold is 0, so only a non-positive peak (or force_enable_auto_mask) engages it.
   std::optional<float> auto_mask_peak_threshold;  // absolute flux
-  std::optional<float> auto_mask_rms_threshold;   // multiple of the current standard deviation
+  std::optional<float> auto_mask_rms_threshold;   // multiple of the current robust rms
 };
 
 struct context {
@@ -115,10 +115,10 @@ struct ddmsc_result {
   std::vector<float> coeffs;  // row-major [component][n_order]
   std::int64_t n_order = 0;
   float initial_flux = 0.0f;  // peak flux of the mean residual on entry
-  float initial_rms = 0.0f;   // standard deviation of the mean residual on entry
+  float initial_rms = 0.0f;   // robust rms of the mean residual on entry
   // final_flux and final_rms ignore the auto-mask.
   float final_flux = 0.0f;   // peak flux of the mean residual after the last outer iteration
-  float final_rms = 0.0f;    // standard deviation of the mean residual after the last outer iteration
+  float final_rms = 0.0f;    // robust rms of the mean residual after the last outer iteration
   float stop_flux = 0.0f;    // composed stop-flux threshold used for this call (max of the four limits)
   int total_iterations = 0;  // total minor iterations consumed across all outer cycles
   int outer_iterations = 0;  // scale selections, including the one that found no component
@@ -201,7 +201,7 @@ struct Ddmsc {
    * @param[in,out] dirty         Dirty image, host, (n_freq, nrow, ncol); the residual is written back.
    * @param[in]     jones_norm    Jones normalization, host, (n_freq, nrow, ncol).
    * @param[in]     weights_freq  Per-frequency weights, host, (n_freq,).
-   * @return Extracted components, entry/exit flux and standard deviation, and why the loop stopped.
+   * @return Extracted components, entry/exit flux and robust rms, and why the loop stopped.
    */
   ddmsc_result run(core::host_span3d<float> dirty, core::host_span3d<const float> jones_norm,
                    core::host_span1d<const float> weights_freq);
