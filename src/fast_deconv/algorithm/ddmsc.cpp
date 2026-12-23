@@ -319,7 +319,7 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
     // The residual is untouched when no component was found, so the previous stats still hold.
     if (n_clean_iter == 0) {
       FD_LOG_INFO("run_ddmsc: no components found, stopping");
-      deconv_convergence.track(track_flux, track_rms, 0, selected_scale_idx);
+      deconv_convergence.track(track_flux, track_rms, 0, selected_scale_idx, selected.peak.value);
       continue;
     }
 
@@ -327,7 +327,7 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
 
     auto [this_flux, this_rms] = matrix::max_and_rms(ctx.exec, mean_residual, stats_mask, p.clean_negative);
 
-    deconv_convergence.track(this_flux, this_rms, n_clean_iter, selected_scale_idx);
+    deconv_convergence.track(this_flux, this_rms, n_clean_iter, selected_scale_idx, selected.peak.value);
 
     if (last_selected_scale != selected_scale_idx) {
       const float flux_to_go = this_flux - stop_flux;

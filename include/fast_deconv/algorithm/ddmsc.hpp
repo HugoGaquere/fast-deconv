@@ -40,8 +40,8 @@ struct params {
   int max_clean_iteration = 1000;  // sub-minor loop iterations per scale selection
 
   // scales params
-  // Relative robust-rms change between outer iterations below which the selected scale takes a stall strike;
-  // a strike-free iteration resets its count. More than 5 consecutive strikes retire the scale.
+  // An outer iteration that lowers neither the peak flux, nor the robust rms, nor the selected scale's own peak by
+  // this fraction is a stall strike for that scale; more than 5 strikes retire it (see scale_stall_tracker). 0 = off.
   float scale_stall_threshold = 1e-5f;
   bool enable_auto_mask = false;        // master switch for auto-masking
   bool force_enable_auto_mask = false;  // with enable_auto_mask, engage masking immediately, bypassing thresholds

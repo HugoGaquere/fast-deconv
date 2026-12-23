@@ -201,11 +201,8 @@ TEST_F(DdmscNonReg, SyntheticSceneMatchesBaselineMetrics)
       .peak_factor = 0.15f,
       .gamma = 0.1f,
       .max_clean_iteration = 50,
-      // Realistic stall tracking is load-bearing here: the large scale-3 bias
-      // makes the smoothed plane outbid compact scales even when scale-3
-      // cleaning stops improving the rms, and retirement is what breaks that
-      // spiral (as in production). Productive outer iterations move the rms by
-      // a few percent in this scene; a move below 0.5% of it counts as a stall strike.
+      // Stall tracking on, as in production. No scale stalls in this scene, so
+      // it must run to the flux threshold without retiring one.
       .scale_stall_threshold = 5e-3f,
       .enable_auto_mask = false,
       .force_enable_auto_mask = false,

@@ -1,4 +1,6 @@
 #pragma once
+#include <cstddef>
+#include <deque>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -19,38 +21,58 @@ enum class convergence_status {
 std::string_view to_string(convergence_status status);
 
 /**
- * @brief Per-scale stall strikes, from the change in standard deviation between outer iterations.
+ * @brief Per-scale stall strikes, from the progress of each outer iteration.
  *
- * Each update() compares against the previous update(), whichever scale it was for. A scale is stalled once its
- * consecutive strikes exceed max_stall_count.
+ * An iteration makes progress when the peak flux, the rms or the peak of the scale it cleaned with drops by more than
+ * stall_threshold below its mean over the last few iterations. Without progress the scale takes a strike, with progress
+ * it loses one; past max_stall_count strikes it is stalled.
+ *
+ * The rms alone does not show a stall: one iteration hardly moves it in a large field. Neither does the peak flux:
+ * cleaning extended emission leaves it to a point source elsewhere.
  */
 class scale_stall_tracker {
  public:
   /**
    * @param[in] n_scales         Number of scales tracked.
    * @param[in] max_stall_count  Strikes a scale may take before it counts as stalled.
-   * @param[in] stall_threshold  Relative standard deviation change below which an update is a strike.
+   * @param[in] stall_threshold  Relative drop that counts as progress; 0 turns the strikes off.
    */
   scale_stall_tracker(int n_scales, int max_stall_count, float stall_threshold)
-      : scales_stall_count_(n_scales, 0), max_stall_count_(max_stall_count), stall_threshold_(stall_threshold) {};
+      : scales_stall_count_(n_scales, 0),
+        scale_peaks_(n_scales),
+        max_stall_count_(max_stall_count),
+        stall_threshold_(stall_threshold) {};
 
-  /// Strike for @p scale if @p rms (standard deviation) moved by less than the threshold times the previous one,
-  /// else reset its count.
-  void update(int scale, float rms);
+  /**
+   * @brief Judge one outer iteration that cleaned with @p scale.
+   *
+   * @param[in] flux        Peak flux after the iteration.
+   * @param[in] rms         Rms after the iteration.
+   * @param[in] scale_peak  Peak of the residual at @p scale when the iteration selected it.
+   */
+  void update(int scale, float flux, float rms, float scale_peak);
   /// True once every scale is stalled.
   bool all_stalled() const;
-  /// True once @p scale has more than max_stall_count consecutive strikes.
+  /// True once @p scale has more than max_stall_count strikes.
   bool is_stall(int scale) const;
-  /// Sets the standard deviation the first update() compares against.
-  void init_rms(float rms);
+  /// Sets the peak flux and rms the first update() compares against.
+  void init(float flux, float rms);
   /// Indices of the stalled scales, ascending.
   std::vector<int> get_all_stalled() const;
 
  private:
+  static constexpr std::size_t kWindow = 5;
+  using window = std::deque<float>;  // the last kWindow values
+
+  bool dropped_(const window& last, float value) const;
+  static void push_(window& last, float value);
+
   std::vector<int> scales_stall_count_;
+  std::vector<window> scale_peaks_;
+  window fluxes_;
+  window rmses_;
   int max_stall_count_ = 0;
   float stall_threshold_ = 0.0f;
-  float last_rms_ = 0.0f;
 };
 
 /**
@@ -99,8 +121,9 @@ class convergence {
    * @param[in] rms             Standard deviation of the mean residual after the iteration.
    * @param[in] subminor_count  Minor iterations the iteration ran; 0 means no component was found.
    * @param[in] selected_scale  Scale the iteration cleaned with; takes the stall update.
+   * @param[in] scale_peak      Peak of the residual at that scale when the iteration selected it.
    */
-  void track(float flux, float rms, int subminor_count, int selected_scale);
+  void track(float flux, float rms, int subminor_count, int selected_scale, float scale_peak);
 
  private:
   convergence_status status_{convergence_status::running};

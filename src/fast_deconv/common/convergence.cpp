@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fast_deconv/common/convergence.hpp>
+#include <numeric>
 #include <ranges>
 
 namespace fast_deconv::common {
@@ -38,11 +39,11 @@ void convergence::init(float flux, float rms)
 {
   flux_history_.push_back(flux);
   rms_history_.push_back(rms);
-  stalls_.init_rms(rms);
+  stalls_.init(flux, rms);
   update_status_(false);
 }
 
-void convergence::track(float flux, float rms, int subminor_count, int selected_scale)
+void convergence::track(float flux, float rms, int subminor_count, int selected_scale, float scale_peak)
 {
   // A strike is a flux above factor * the previous or the initial flux; the initial test catches slow growth.
   // Strikes add up over the run and never reset; more than max_divergent_iter of them is divergence.
@@ -53,7 +54,7 @@ void convergence::track(float flux, float rms, int subminor_count, int selected_
   flux_history_.push_back(flux);
   rms_history_.push_back(rms);
   iteration_ += subminor_count;
-  stalls_.update(selected_scale, rms);
+  stalls_.update(selected_scale, flux, rms, scale_peak);
   update_status_(subminor_count == 0);
 }
 
@@ -75,15 +76,31 @@ void convergence::update_status_(bool no_components)
 
 // ===== Scale stall tracker =====
 
-void scale_stall_tracker::update(int scale, float rms)
+void scale_stall_tracker::update(int scale, float flux, float rms, float scale_peak)
 {
-  // Strike when the rms moved by less than stall_threshold of the previous one, whichever scale ran; a non-strike
-  // resets only this scale. Below float epsilon (~1.2e-7) only a bit-identical rms strikes.
-  if (std::abs(last_rms_ - rms) < stall_threshold_ * std::abs(last_rms_))
-    scales_stall_count_.at(scale)++;
-  else
-    scales_stall_count_.at(scale) = 0;
-  last_rms_ = rms;
+  if (stall_threshold_ == 0.0f) return;
+
+  window& peaks = scale_peaks_.at(scale);
+  int& strikes = scales_stall_count_.at(scale);
+  const bool progress = dropped_(fluxes_, flux) || dropped_(rmses_, rms) || dropped_(peaks, scale_peak);
+  strikes = progress ? std::max(strikes - 1, 0) : strikes + 1;
+
+  push_(fluxes_, flux);
+  push_(rmses_, rms);
+  push_(peaks, scale_peak);
+}
+
+bool scale_stall_tracker::dropped_(const window& last, float value) const
+{
+  if (last.empty()) return false;
+  const float mean = std::accumulate(last.begin(), last.end(), 0.0f) / static_cast<float>(last.size());
+  return value < (1.0f - stall_threshold_) * mean;
+}
+
+void scale_stall_tracker::push_(window& last, float value)
+{
+  last.push_back(value);
+  if (last.size() > kWindow) last.pop_front();
 }
 
 bool scale_stall_tracker::all_stalled() const
@@ -93,7 +110,11 @@ bool scale_stall_tracker::all_stalled() const
 
 bool scale_stall_tracker::is_stall(int scale) const { return scales_stall_count_.at(scale) > max_stall_count_; }
 
-void scale_stall_tracker::init_rms(float rms) { last_rms_ = rms; }
+void scale_stall_tracker::init(float flux, float rms)
+{
+  fluxes_ = {flux};
+  rmses_ = {rms};
+}
 
 std::vector<int> scale_stall_tracker::get_all_stalled() const
 {
