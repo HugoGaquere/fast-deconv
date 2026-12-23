@@ -18,26 +18,26 @@
     "scale_stall_threshold": 0.004999999888241291
   },
   "metrics": {
-    "n_components": 769,
-    "total_iterations": 769,
+    "n_components": 446,
+    "total_iterations": 446,
     "status": "converged",
-    "final_flux": 0.0516054704785347,
+    "final_flux": 0.03817665949463844,
     "stop_flux": 0.05999999865889549,
-    "residual_rms": 0.013192983344197273,
-    "residual_max_abs": 0.38734644651412964,
-    "cleaned_flux_total": 23.05499704375458,
+    "residual_rms": 0.008655702695250511,
+    "residual_max_abs": 0.3588050603866577,
+    "cleaned_flux_total": 23.208095836434044,
     "components_per_scale": [
-      198,
-      0,
-      150,
-      421
+      248,
+      50,
+      50,
+      98
     ],
     "recovered_flux_per_source": [
-      9.93282833520812,
-      3.946782153051825,
-      4.228282720644515,
-      4.238018528135201,
-      0.7090853067148178
+      9.944489658914353,
+      3.9599556272470293,
+      4.552737041976111,
+      4.181345319842477,
+      0.5695681884541092
     ]
   }
 }

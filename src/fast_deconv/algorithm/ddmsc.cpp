@@ -174,8 +174,8 @@ int clean_loop(run_workspace& ws, const context& ctx, const params& p, const com
 
     const std::int64_t coeffs_offset = (std::int64_t{first_component} + n_clean_iter) * n_order;
     auto spectral_coeffs = core::span1d<float>(ws.all_coeffs.data_handle() + coeffs_offset, n_order);
-    common::fit_coefficients(ctx.cube_exec, dirty, jones_norm, weights_freq, ctx.xdes, peak_coords, spectral_coeffs,
-                             ws.coeffs_per_chan);
+    common::fit_coefficients(ctx.cube_exec, dirty, jones_norm, weights_freq, ctx.xdes, peak_coords, peak_signed,
+                             spectral_coeffs, ws.coeffs_per_chan);
 
     common::subtract_component(ctx.cube_exec, dirty, conv_psf, ws.coeffs_per_chan, peak_coords, gain);
     common::subtract_component(ctx.exec, scaled_residual, conv2_psf, peak_coords, peak_signed * gain,

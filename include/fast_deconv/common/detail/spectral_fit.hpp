@@ -46,15 +46,27 @@ FD_HOST_DEVICE inline bool solve_gauss_jordan(double* m, double* rhs, std::int64
   return true;
 }
 
-// Solve the weighted spectral fit at one pixel. SAX[f,o] = sqrt(jones_norm[f]) * xdes[f,o]
-// maps intrinsic coefficients theta to the apparent per-band flux; the branch taken
-// depends on whether the bands can determine theta.
+// Solve the weighted spectral fit at one pixel, for a component whose band-weighted mean
+// flux is target. SAX[f,o] = sqrt(jones_norm[f]) * xdes[f,o] maps intrinsic coefficients
+// theta to the apparent per-band flux; the branch taken depends on whether the bands can
+// determine theta.
+//
+// target is the peak the minor cycle picked. At scale 0 that is the band-weighted mean of
+// the pixel r itself. At a larger scale it is a peak of the smoothed residual, and the
+// pixel under it can be brighter, fainter or of the other sign. So the fit runs on
+//
+//   y = keep * r + flat * sqrt(jones_norm),  keep = clamp(target / (w.r), 0, 1)
+//
+// with flat set so that w.y == target. A brighter pixel gives its own spectrum, scaled
+// down. A fainter one keeps its spectrum and the missing flux gets a flat one, because
+// scaling up would multiply the pixel's noise. A pixel of the other sign says nothing
+// about the source under the peak: the component is flat.
 //
 // Overdetermined (n_freq > n_order) — a genuine least-squares fit, solved under the
-// band-weighted-mean constraint  w . per_chan == w . y:
+// band-weighted-mean constraint  w . per_chan == w . y == target:
 //
 //   G      = SAX^T W SAX,  theta = G^-1 SAX^T W y,  z = G^-1 SAX^T w
-//   lambda = (w.y - w.(SAX theta)) / (w.(SAX z))
+//   lambda = (target - w.(SAX theta)) / (w.(SAX z))
 //   theta' = theta + lambda * z
 //
 // The minor cycle subtracts gain * per_chan from the residual cube and books the
@@ -87,16 +99,27 @@ FD_HOST_DEVICE inline bool solve_gauss_jordan(double* m, double* rhs, std::int64
 // both outputs set to NaN, when the system is singular.
 FD_HOST_DEVICE inline bool spectral_fit(float* compact_out, float* per_chan_out, const float* residual,
                                         const float* xdes, const float* jones_norm, const float* weights,
-                                        std::int64_t n_freq, std::int64_t n_order, std::int64_t residual_freq_stride,
-                                        std::int64_t residual_peak_offset, std::int64_t jn_freq_stride,
-                                        std::int64_t jn_peak_offset)
+                                        double target, std::int64_t n_freq, std::int64_t n_order,
+                                        std::int64_t residual_freq_stride, std::int64_t residual_peak_offset,
+                                        std::int64_t jn_freq_stride, std::int64_t jn_peak_offset)
 {
   auto sqrt_jn = [&](std::int64_t f) {
     return sqrt(static_cast<double>(jones_norm[f * jn_freq_stride + jn_peak_offset]));
   };
-  auto y_at = [&](std::int64_t f) {
+  auto raw_at = [&](std::int64_t f) {
     return static_cast<double>(residual[f * residual_freq_stride + residual_peak_offset]);
   };
+
+  double mean_raw = 0.0;
+  double mean_beam = 0.0;
+  for (std::int64_t f = 0; f < n_freq; ++f) {
+    mean_raw += weights[f] * raw_at(f);
+    mean_beam += weights[f] * sqrt_jn(f);
+  }
+  const double ratio = target / mean_raw;
+  const double keep = ratio > 0.0 ? fmin(ratio, 1.0) : 0.0;
+  const double flat = (target - keep * mean_raw) / mean_beam;
+  auto y_at = [&](std::int64_t f) { return keep * raw_at(f) + flat * sqrt_jn(f); };
 
   double theta[kSpectralMaxOrder] = {};
 
@@ -141,8 +164,7 @@ FD_HOST_DEVICE inline bool spectral_fit(float* compact_out, float* per_chan_out,
       }
       if (!solve_gauss_jordan(m, rhs, n_order, 2)) return false;
 
-      // lambda from the three band-weighted sums, then apply the correction.
-      double mean_data = 0.0;
+      // lambda from the two band-weighted sums, then apply the correction.
       double mean_model = 0.0;
       double denom = 0.0;
       for (std::int64_t f = 0; f < n_freq; ++f) {
@@ -154,12 +176,11 @@ FD_HOST_DEVICE inline bool spectral_fit(float* compact_out, float* per_chan_out,
           pc += sax * rhs[o * 2];
           u += sax * rhs[o * 2 + 1];
         }
-        mean_data += weights[f] * y_at(f);
         mean_model += weights[f] * pc;
         denom += weights[f] * u;
       }
       // denom == cos^2(1, span(SAX)) in the w metric, positive definite by construction.
-      const double lambda = (mean_data - mean_model) / denom;
+      const double lambda = (target - mean_model) / denom;
 
       for (std::int64_t o = 0; o < n_order; ++o) theta[o] = rhs[o * 2] + lambda * rhs[o * 2 + 1];
     }

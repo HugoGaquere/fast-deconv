@@ -73,13 +73,10 @@ struct source {
 
 // >= 32 px from every edge, >= 40 px apart.
 //
-// Expected cleaning: the clean loop lands on scales 0, 2 and 3; scale 1 ends
-// with ZERO components and the baseline pins that. Its static bias window is
-// razor thin (a mildly extended source that scale 1 likes, scale 2 likes
-// almost as much at higher bias), and the inner loop thresholds globally over
-// the selected plane, so neighboring scales' sweeps absorb scale 1's niche
-// before it ever holds the global argmax. The s>0 clean-loop machinery is the
-// same code for every scale index, so scales 2/3 cover it.
+// Expected cleaning: the clean loop lands on every scale. Scale 1 gets a single
+// sweep and the baseline pins that. Its static bias window is razor thin (a
+// mildly extended source that scale 1 likes, scale 2 likes almost as much at
+// higher bias), so with another noise seed scale 2 can take that sweep.
 constexpr std::array<source, 5> kSources = {{
     {64, 64, 10.0, 0.0, -0.7},
     {64, 192, 4.0, 0.0, 0.3},

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <fast_deconv/common/multi_frequency.hpp>
 #include <fast_deconv/core/memory_types.hpp>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -191,11 +192,13 @@ double band_weighted_mean(const std::vector<double>& w, const std::vector<T>& v)
 class FitCoefficients : public fdtest::BackendTest {
  protected:
   // Upload the scene and run fit_coefficients at @p peak. jones_norm is
-  // constant per channel (value jn[f] at every pixel).
+  // constant per channel (value jn[f] at every pixel). Without a @p target the
+  // component carries the pixel's own band-weighted mean, as at scale 0.
   std::pair<std::vector<float>, std::vector<float>> run(const std::vector<float>& xdes, const std::vector<float>& jn,
                                                         const std::vector<float>& weights,
                                                         const std::vector<float>& dirty, core::index2d peak,
-                                                        int n_order = kOrder)
+                                                        int n_order = kOrder,
+                                                        std::optional<double> target = std::nullopt)
   {
     const int n_freq = static_cast<int>(weights.size());
 
@@ -213,7 +216,12 @@ class FitCoefficients : public fdtest::BackendTest {
     auto d_compact = sr.stage(core::host_span1d<float>(compact.data(), n_order));
     auto d_per_chan = sr.stage(core::host_span1d<float>(per_chan.data(), n_freq));
 
-    common::fit_coefficients(sr, d_dirty, d_jn, d_w, d_xdes, peak, d_compact, d_per_chan);
+    if (!target) {
+      const int pixel = flat(core::narrow<int>(peak.row), core::narrow<int>(peak.col), kNcol);
+      target = 0.0;
+      for (int f = 0; f < n_freq; ++f) *target += static_cast<double>(weights.at(f)) * dirty.at(f * kNpix + pixel);
+    }
+    common::fit_coefficients(sr, d_dirty, d_jn, d_w, d_xdes, peak, static_cast<float>(*target), d_compact, d_per_chan);
     sr.unstage(d_compact, compact.data());
     sr.unstage(d_per_chan, per_chan.data());
     sr.wait();
@@ -323,4 +331,70 @@ TEST_F(FitCoefficients, MinimumNormFitWhenFewerBandsThanOrder)
   double norm_sq = 0.0;
   for (int o = 0; o < kFitOrder; ++o) norm_sq += compact.at(o) * compact.at(o);
   EXPECT_LT(std::sqrt(norm_sq), 1.0) << "coefficients are not minimum-norm: the null-space component is unbounded";
+}
+
+// At a larger scale the picked value is that of the smoothed residual, not of the pixel. The tests below plant one
+// pixel and ask for a component with another band-weighted mean. The first column of log_design is constant, so a
+// flat-spectrum flux only moves the first coefficient.
+class FitCoefficientsTarget : public FitCoefficients {
+ protected:
+  const std::vector<double> log_nu_ = {0.0, 0.1, 0.2, 0.3};
+  const std::vector<double> jn_ = {1.0, 0.8, 0.6, 0.5};
+  const std::vector<double> w_ = {0.2, 0.3, 0.3, 0.2};
+  const std::vector<double> y_ = {3.1, 2.7, 2.9, 2.4};  // deliberately not an exact model fit
+  const core::index2d peak_{3, 1};
+  const scene sc_ = make_scene(log_design(log_nu_), y_, peak_);
+  const double pixel_ = band_weighted_mean(w_, y_);
+  const fit_oracle fit_ = host_fit(sc_.xdes_d, jn_, w_, y_, kOrder);
+
+  std::pair<std::vector<float>, std::vector<float>> run_target(double target)
+  {
+    return run(sc_.xdes, to_float(jn_), to_float(w_), sc_.dirty, peak_, kOrder, target);
+  }
+
+  // First coefficient of a flat-spectrum source with band-weighted apparent flux @p flux.
+  double flat_coeff(double flux) const
+  {
+    double beam = 0.0;
+    for (std::size_t f = 0; f < w_.size(); ++f) beam += w_.at(f) * std::sqrt(jn_.at(f));
+    return flux / beam;
+  }
+};
+
+// The invariant the minor cycle relies on, in both branches of the fit and for either sign.
+TEST_F(FitCoefficientsTarget, ComponentAlwaysCarriesTheTarget)
+{
+  for (const double target : {0.2 * pixel_, pixel_, 3.0 * pixel_, -0.5 * pixel_, -4.0 * pixel_})
+    EXPECT_NEAR(band_weighted_mean(w_, run_target(target).second), target, 1e-5) << "target " << target;
+
+  constexpr int kFitOrder = 4;  // 2 bands: the minimum-norm branch
+  const std::vector<double> jn = {0.9, 0.8};
+  const std::vector<double> w = {0.4, 0.6};
+  const auto sc = make_scene(power_design({0.92, 1.08}, /*nu0=*/1.0, kFitOrder), {0.5, 0.3}, peak_);
+  for (const double target : {0.1, 0.38, 1.5, -0.7}) {
+    const auto [compact, per_chan] = run(sc.xdes, to_float(jn), to_float(w), sc.dirty, peak_, kFitOrder, target);
+    EXPECT_NEAR(band_weighted_mean(w, per_chan), target, 1e-6) << "minimum-norm fit, target " << target;
+  }
+}
+
+// A pixel brighter than the smoothed peak (a compact source cleaned at a large scale) gives its own spectrum, scaled
+// down. Taking the difference off as a flat spectrum instead would steepen the component by pixel / target.
+TEST_F(FitCoefficientsTarget, BrighterPixelKeepsItsSpectrum)
+{
+  const auto [compact, per_chan] = run_target(0.2 * pixel_);
+  expect_matches(compact, {0.2 * fit_.compact.at(0), 0.2 * fit_.compact.at(1)}, "order");
+}
+
+// A fainter pixel keeps its spectrum too and the rest of the peak is flat: scaling it up would multiply its noise.
+TEST_F(FitCoefficientsTarget, FainterPixelGetsTheRestFlat)
+{
+  const auto [compact, per_chan] = run_target(5.0 * pixel_);
+  expect_matches(compact, {fit_.compact.at(0) + flat_coeff(4.0 * pixel_), fit_.compact.at(1)}, "order");
+}
+
+// A pixel of the other sign says nothing about the source under the smoothed peak: purely flat component.
+TEST_F(FitCoefficientsTarget, OppositeSignGivesAFlatComponent)
+{
+  const auto [compact, per_chan] = run_target(-0.5 * pixel_);
+  expect_matches(compact, {flat_coeff(-0.5 * pixel_), 0.0}, "order");
 }
