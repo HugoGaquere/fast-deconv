@@ -398,3 +398,126 @@ TEST_F(FitCoefficientsTarget, OppositeSignGivesAFlatComponent)
   const auto [compact, per_chan] = run_target(-0.5 * pixel_);
   expect_matches(compact, {flat_coeff(-0.5 * pixel_), 0.0}, "order");
 }
+
+// The signed-log fit on one pixel. Expected values are those of DDFacet for the same numbers: ClassFrequencyMachine
+// FitPoly with SignedLogBasis, then the renormalization to the picked peak in WSCMS2's do_minor_loop.
+class FitSignedLog : public fdtest::BackendTest {
+ protected:
+  const std::vector<double> nu_ = {126e6, 138e6, 150e6, 162e6};
+  const double nu0_ = 143.65e6;
+  const std::vector<double> w_ = {0.26, 0.20, 0.26, 0.28};
+  const std::vector<double> beam_jn_ = {0.9, 0.7, 0.55, 0.4};
+  const core::index2d peak_{3, 1};
+
+  std::vector<double> log_nu() const
+  {
+    std::vector<double> x;
+    for (const double nu : nu_) x.push_back(std::log(nu / nu0_));
+    return x;
+  }
+
+  // Apparent band fluxes of flux * (nu/nu0)^alpha.
+  std::vector<double> power_law(double flux, double alpha, const std::vector<double>& jn) const
+  {
+    std::vector<double> y;
+    for (std::size_t f = 0; f < nu_.size(); ++f)
+      y.push_back(flux * std::pow(nu_.at(f) / nu0_, alpha) * std::sqrt(jn.at(f)));
+    return y;
+  }
+
+  // {flux, alpha} and the per-channel flux for band fluxes @p y. The target defaults to their weighted mean.
+  std::pair<std::vector<float>, std::vector<float>> run(const std::vector<double>& y, const std::vector<double>& jn,
+                                                        std::optional<double> target = std::nullopt, double rms = 0.0)
+  {
+    const int n_freq = static_cast<int>(y.size());
+    const auto sc = make_scene(log_design(log_nu()), y, peak_, /*background=*/0.1f);
+    std::vector<float> jn_image;
+    for (const double v : jn) jn_image.insert(jn_image.end(), kNpix, static_cast<float>(v));
+    const std::vector<float> weights = to_float(w_);
+    std::vector<float> compact(2), per_chan(n_freq);
+
+    const auto sr = res().make_ctx();
+    const auto d_dirty = sr.stage(core::host_span3d<const float>(sc.dirty.data(), n_freq, kNrow, kNcol));
+    const auto d_jn = sr.stage(core::host_span3d<const float>(jn_image.data(), n_freq, kNrow, kNcol));
+    const auto d_w = sr.stage(core::host_span1d<const float>(weights.data(), n_freq));
+    const auto d_xdes = sr.stage(core::host_span2d<const float>(sc.xdes.data(), n_freq, 2));
+    auto d_compact = sr.stage(core::host_span1d<float>(compact.data(), 2));
+    auto d_per_chan = sr.stage(core::host_span1d<float>(per_chan.data(), n_freq));
+    common::fit_signed_log(sr, d_dirty, d_jn, d_w, d_xdes, peak_,
+                           static_cast<float>(target.value_or(band_weighted_mean(w_, y))), static_cast<float>(rms), {},
+                           d_compact, d_per_chan);
+    sr.unstage(d_compact, compact.data());
+    sr.unstage(d_per_chan, per_chan.data());
+    sr.wait();
+    return {compact, per_chan};
+  }
+
+  static void expect_component(const std::vector<float>& got, double flux, double alpha)
+  {
+    EXPECT_NEAR(got.at(0), flux, 1e-5 * std::abs(flux));
+    EXPECT_NEAR(got.at(1), alpha, 1e-4);
+  }
+};
+
+TEST_F(FitSignedLog, MatchesDDFacet)
+{
+  const std::vector<double> bright = {0.0310, 0.0262, 0.0204, 0.0161};
+  const std::vector<double> faint = {0.0009, 0.0011, 0.0004, 0.0005};
+  const std::vector<double> negative = {-0.0040, -0.0031, -0.0033, -0.0012};
+  const std::vector<double> positive = {0.0040, 0.0031, 0.0033, 0.0012};
+
+  expect_component(run(bright, beam_jn_).first, 0.0289847, -1.017988);
+  // Below the arcsinh scale the prior (-0.7) takes over.
+  expect_component(run(faint, beam_jn_).first, 0.0008797278, -0.773428);
+  // A high local noise raises the scale, so the same bright pixel leans on the prior too.
+  expect_component(run(bright, beam_jn_, std::nullopt, /*rms=*/0.01).first, 0.02908844, -0.8452515);
+  expect_component(run(negative, beam_jn_, std::nullopt, /*rms=*/4e-4).first, -0.003572051, -1.109212);
+  // The peak of a smoothed residual, 3x the pixel: same spectrum, 3x the flux.
+  expect_component(run(positive, beam_jn_, 3.0 * band_weighted_mean(w_, positive), /*rms=*/4e-4).first, 0.01071615,
+                   -1.109212);
+}
+
+TEST_F(FitSignedLog, RecoversABrightPowerLaw)
+{
+  for (const double flux : {5.0, -5.0})
+    for (const double alpha : {-1.6, -0.7, 0.4}) {
+      const auto y = power_law(flux, alpha, beam_jn_);
+      const auto [compact, per_chan] = run(y, beam_jn_);
+      EXPECT_NEAR(compact.at(0), flux, 1e-3 * std::abs(flux));
+      EXPECT_NEAR(compact.at(1), alpha, 1e-3);
+      for (std::size_t f = 0; f < y.size(); ++f) EXPECT_NEAR(per_chan.at(f), y.at(f), 1e-3 * std::abs(flux));
+    }
+}
+
+// What the minor cycle relies on: the cube and the mean residual drop by the same amount.
+TEST_F(FitSignedLog, ComponentAlwaysCarriesTheTarget)
+{
+  const std::vector<double> pixel = {0.0040, 0.0031, 0.0033, 0.0012};
+  const std::vector<double> mixed = {0.0040, -0.0031, 0.0033, -0.0012};
+  for (const auto& y : {pixel, mixed})
+    for (const double target : {2e-4, 3e-3, 0.05, -2e-4, -0.05})
+      EXPECT_NEAR(band_weighted_mean(w_, run(y, beam_jn_, target).second), target, 1e-6 * std::abs(target))
+          << "target " << target;
+}
+
+// Bands of both signs, or a pixel of the other sign than the peak: no spectrum to go by, so a flat one.
+TEST_F(FitSignedLog, UnusablePixelGivesAFlatSpectrum)
+{
+  double mean_beam = 0.0;
+  for (std::size_t f = 0; f < w_.size(); ++f) mean_beam += w_.at(f) * std::sqrt(beam_jn_.at(f));
+
+  expect_component(run({0.0040, -0.0031, 0.0033, -0.0012}, beam_jn_, 0.002).first, 0.002 / mean_beam, 0.0);
+  expect_component(run({0.0040, 0.0031, 0.0033, 0.0012}, beam_jn_, -0.002).first, -0.002 / mean_beam, 0.0);
+}
+
+// A band the beam has suppressed holds only noise, and dividing by the beam blows it up. It must not reach the fit.
+TEST_F(FitSignedLog, BandWithoutBeamIsIgnored)
+{
+  const std::vector<double> jn = {0.9, 0.7, 0.55, 1e-8};
+  auto y = power_law(5.0, -1.2, jn);
+  y.at(3) = -0.3;
+  const auto [compact, per_chan] = run(y, jn, band_weighted_mean(w_, power_law(5.0, -1.2, jn)));
+  EXPECT_NEAR(compact.at(0), 5.0, 5e-3);
+  EXPECT_NEAR(compact.at(1), -1.2, 2e-3);
+  EXPECT_LT(std::abs(per_chan.at(3)), 1e-3);
+}

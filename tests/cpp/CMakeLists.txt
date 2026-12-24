@@ -20,6 +20,7 @@ add_executable(fast_deconv_unit_tests
   test_ddmsc_auto_mask.cpp
   test_ddmsc_local_rms.cpp
   test_ddmsc_scales.cpp
+  test_ddmsc_signed_log.cpp
 )
 
 # Includes fd_backend/core/{reduce,for_each}.hpp directly, so under CUDA nvcc must compile it.

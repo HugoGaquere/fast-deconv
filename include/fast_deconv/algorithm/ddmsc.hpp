@@ -39,6 +39,14 @@ struct params {
   float gamma = 0.1f;              // CLEAN loop gain
   int max_clean_iteration = 1000;  // sub-minor loop iterations per scale selection
 
+  // spectral model params
+  // false: linear fit on the columns of xdes, coeffs are its coefficients.
+  // true:  power law (common::fit_signed_log), coeffs are (flux at nu0, spectral index); xdes must be [1, ln(nu/nu0)].
+  bool signed_log = false;
+  float signed_log_scale = 1e-3f;       // arcsinh scale in intrinsic flux; the local noise map raises it where higher
+  float signed_log_alpha0 = -0.7f;      // prior mean of the spectral index
+  float signed_log_alpha_sigma = 4.0f;  // prior standard deviation of the spectral index
+
   // scales params
   // An outer iteration that lowers neither the peak flux, nor the robust rms, nor the selected scale's own peak by
   // this fraction is a stall strike for that scale; more than 5 strikes retire it (see scale_stall_tracker). 0 = off.
@@ -231,10 +239,11 @@ struct Ddmsc {
    *
    * Only the choice of scale and peak is weighted: the clean loop, stop flux and subtraction are not.
    * A candidate peak's biased value is divided by min(noise/median, 8)^strength where that ratio exceeds 1.
+   * With params::signed_log the map also sets the arcsinh scale of each fit, whatever the strength.
    *
    * @param[in] noise       Local noise map, host, decimated by `decimation` along both axes. Copied.
    * @param[in] decimation  Dirty pixels per noise-map pixel along each axis (>= 1).
-   * @param[in] median      Median of the noise map; <= 0 or non-finite turns the weighting off.
+   * @param[in] median      Median of the noise map; <= 0 or non-finite drops the map.
    * @param[in] strength    Exponent on the noise ratio; <= 0 turns the weighting off.
    */
   void set_local_rms(core::host_span2d<const float> noise, std::int64_t decimation, float median, float strength);

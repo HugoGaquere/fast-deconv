@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <fast_deconv/core/macro.hpp>
 
-// The spectral fit run by fit_coefficients() on either backend: one index, sequential.
+// The spectral fits run by fit_coefficients() and fit_signed_log() on either backend: one index, sequential.
 namespace fast_deconv::common::detail {
 
 // Largest spectral order the solve keeps in local storage. The order is the
@@ -201,6 +201,112 @@ FD_HOST_DEVICE inline bool spectral_fit(float* compact_out, float* per_chan_out,
     per_chan_out[f] = static_cast<float>(acc);
   }
   return true;
+}
+
+// Bands whose beam amplitude sqrt(jones_norm) is below this hold no usable flux: the signed-log fit skips them.
+inline constexpr double kSignedLogMinBeam = 1e-3;
+// Largest spectral index the signed-log fit returns.
+inline constexpr double kSignedLogMaxAlpha = 10.0;
+
+// Fit a power law  flux * (nu/nu0)^alpha  at one pixel, for a component whose band-weighted
+// mean flux is target (see spectral_fit). xdes is the log design matrix [1, x], x = ln(nu/nu0).
+//
+// The index comes from a straight line through the arcsinh of the intrinsic band fluxes
+// I[f] = r[f] / sqrt(jones_norm[f]):
+//
+//   Y[f] = asinh(I[f] / 2s) = t0 + t1 * x[f],   alpha = d ln|I| / dx at nu0 = t1 / tanh(t0)
+//
+// arcsinh is linear below s and logarithmic above it, so bright pixels get a log-log fit and
+// pixels near the noise, where a logarithm is meaningless or undefined, a linear one. s is
+// the configured scale, or the local noise rms where that is higher. Two passes:
+//
+//   1. t0 from the band weights alone, for g = tanh(t0);
+//   2. the line itself, each band weighted by the inverse variance of its Y, 4 + (I/s)^2,
+//      with the prior alpha ~ N(alpha0, alpha_sigma), that is t1 ~ N(alpha0 * g, alpha_sigma * |g|).
+//
+// The fit gives alpha only: the flux follows from target, which keeps the bookkeeping of the
+// minor cycle exact. alpha is 0 when the bands or the pixel say nothing about the source under
+// the peak: fewer than two usable bands, bands of both signs, or a pixel of the other sign.
+FD_HOST_DEVICE inline void signed_log_fit(float* compact_out, float* per_chan_out, const float* residual,
+                                          const float* xdes, const float* jones_norm, const float* weights,
+                                          double target, double rms, double scale, double alpha0, double alpha_sigma,
+                                          std::int64_t n_freq, std::int64_t residual_freq_stride,
+                                          std::int64_t residual_peak_offset, std::int64_t jn_freq_stride,
+                                          std::int64_t jn_peak_offset)
+{
+  auto beam = [&](std::int64_t f) {
+    return sqrt(static_cast<double>(jones_norm[f * jn_freq_stride + jn_peak_offset]));
+  };
+  auto intrinsic = [&](std::int64_t f) {
+    return static_cast<double>(residual[f * residual_freq_stride + residual_peak_offset]) / beam(f);
+  };
+  auto x_at = [&](std::int64_t f) { return static_cast<double>(xdes[f * 2 + 1]); };
+
+  std::int64_t n_live = 0;
+  double mean_jn = 0.0;
+  double w_live = 0.0;
+  double w_pos = 0.0;
+  double w_neg = 0.0;
+  for (std::int64_t f = 0; f < n_freq; ++f) {
+    mean_jn += beam(f) * beam(f) / static_cast<double>(n_freq);
+    if (beam(f) <= kSignedLogMinBeam) continue;
+    ++n_live;
+    w_live += weights[f];
+    if (intrinsic(f) > 0.0) w_pos += weights[f];
+    if (intrinsic(f) < 0.0) w_neg += weights[f];
+  }
+  // A band of negligible weight does not make the signs mixed.
+  const bool one_sign = w_pos <= 1e-3 * w_live || w_neg <= 1e-3 * w_live;
+
+  double alpha = 0.0;
+  if (n_live >= 2 && one_sign) {
+    // rms is apparent, as the noise map is.
+    const double s = rms > 0.0 ? fmax(scale, rms / sqrt(mean_jn)) : scale;
+
+    // Weighted line through (x, Y); prior is the inverse variance of t1 around slope0.
+    double t0 = 0.0;
+    double t1 = 0.0;
+    auto fit_line = [&](bool noise_weights, double prior, double slope0) {
+      double s0 = 0.0;
+      double s1 = 0.0;
+      double s2 = prior;
+      double b0 = 0.0;
+      double b1 = prior * slope0;
+      for (std::int64_t f = 0; f < n_freq; ++f) {
+        if (beam(f) <= kSignedLogMinBeam) continue;
+        const double u = intrinsic(f) / s;
+        const double y = asinh(0.5 * u);
+        const double w = noise_weights ? weights[f] * (4.0 + u * u) : weights[f];
+        s0 += w;
+        s1 += w * x_at(f);
+        s2 += w * x_at(f) * x_at(f);
+        b0 += w * y;
+        b1 += w * x_at(f) * y;
+      }
+      const double det = s0 * s2 - s1 * s1;
+      t0 = (b0 * s2 - b1 * s1) / det;
+      t1 = (s0 * b1 - s1 * b0) / det;
+    };
+
+    fit_line(false, 0.0, 0.0);
+    const double g = tanh(t0);
+    // The cap keeps the prior finite for a pixel without flux.
+    fit_line(true, fmin(1.0 / (alpha_sigma * g * alpha_sigma * g), 1e12), alpha0 * g);
+
+    if (t0 * target > 0.0) {
+      alpha = fabs(tanh(t0)) >= 1e-3 ? t1 / tanh(t0) : alpha0;
+      alpha = fmax(-kSignedLogMaxAlpha, fmin(alpha, kSignedLogMaxAlpha));
+    }
+  }
+
+  double mean_unit = 0.0;  // band-weighted mean of a component of unit flux
+  for (std::int64_t f = 0; f < n_freq; ++f) mean_unit += weights[f] * beam(f) * exp(alpha * x_at(f));
+  const double flux = target / mean_unit;
+
+  compact_out[0] = static_cast<float>(flux);
+  compact_out[1] = static_cast<float>(alpha);
+  for (std::int64_t f = 0; f < n_freq; ++f)
+    per_chan_out[f] = static_cast<float>(flux * beam(f) * exp(alpha * x_at(f)));
 }
 
 }  // namespace fast_deconv::common::detail

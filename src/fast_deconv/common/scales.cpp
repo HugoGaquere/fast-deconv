@@ -14,13 +14,19 @@
 
 namespace fast_deconv::common {
 
+float local_rms_weight::noise_at(std::int64_t row, std::int64_t col) const
+{
+  if (noise.data_handle() == nullptr) return 0.F;
+  const std::int64_t dec = std::max<std::int64_t>(decimation, 1);
+  const std::int64_t r = std::clamp<std::int64_t>(row / dec, 0, noise.extent(0) - 1);
+  const std::int64_t c = std::clamp<std::int64_t>(col / dec, 0, noise.extent(1) - 1);
+  return noise(r, c);
+}
+
 float local_rms_weight::divisor(std::int64_t index, std::int64_t ncol) const
 {
   if (!active() || index < 0 || ncol <= 0) return 1.F;
-  const std::int64_t dec = std::max<std::int64_t>(decimation, 1);
-  const std::int64_t r = std::clamp<std::int64_t>((index / ncol) / dec, 0, noise.extent(0) - 1);
-  const std::int64_t c = std::clamp<std::int64_t>((index % ncol) / dec, 0, noise.extent(1) - 1);
-  const float ratio = noise(r, c) / median;
+  const float ratio = noise_at(index / ncol, index % ncol) / median;
   if (!std::isfinite(ratio) || !(ratio > 1.F)) return 1.F;
   return std::pow(std::min(ratio, cap), strength);
 }

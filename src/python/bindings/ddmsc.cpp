@@ -91,6 +91,10 @@ The map is copied.)pbdoc")
   bind_param<&ddmsc::params::peak_factor>(cls, "peak_factor");
   bind_param<&ddmsc::params::gamma>(cls, "gamma");
   bind_param<&ddmsc::params::max_clean_iteration>(cls, "max_sub_iteration");
+  bind_param<&ddmsc::params::signed_log>(cls, "signed_log");
+  bind_param<&ddmsc::params::signed_log_scale>(cls, "signed_log_scale");
+  bind_param<&ddmsc::params::signed_log_alpha0>(cls, "signed_log_alpha0");
+  bind_param<&ddmsc::params::signed_log_alpha_sigma>(cls, "signed_log_alpha_sigma");
   bind_param<&ddmsc::params::flux_threshold>(cls, "flux_threshold");
   bind_param<&ddmsc::params::stop_rms_factor>(cls, "stop_rms_factor");
   bind_param<&ddmsc::params::stop_peak_factor>(cls, "stop_peak_factor");

@@ -306,6 +306,13 @@ int main(int argc, char** argv)
     imager.cfg.peak_factor = peak_factor.value_or(load("peak_factor").scalar<float>());
     imager.cfg.gamma = load("gamma").scalar<float>();
     imager.cfg.max_clean_iteration = max_clean_iter.value_or(load("max_sub_iteration").scalar<int>());
+    // Dumps from before the signed-log fit do not have these; they are linear.
+    if (std::filesystem::exists(cdir + "signed_log.npy")) {
+      imager.cfg.signed_log = load("signed_log").scalar<bool>();
+      imager.cfg.signed_log_scale = load("signed_log_scale").scalar<float>();
+      imager.cfg.signed_log_alpha0 = load("signed_log_alpha0").scalar<float>();
+      imager.cfg.signed_log_alpha_sigma = load("signed_log_alpha_sigma").scalar<float>();
+    }
     imager.cfg.flux_threshold = flux_threshold.value_or(load("flux_threshold").scalar<float>());
     imager.cfg.stop_rms_factor = stop_rms_factor.value_or(load("stop_rms_factor").scalar<float>());
     imager.cfg.stop_peak_factor = stop_peak_factor.value_or(load("stop_peak_factor").scalar<float>());

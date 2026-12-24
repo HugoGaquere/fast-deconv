@@ -44,11 +44,15 @@ std::string format_run_banner(const params& p, std::int64_t dirty_nrows, std::in
       "  stop crit  | flux_threshold={:.6e}  rms_factor={:.4f}  peak_factor={:.4f}\n"
       "             | cycle_factor={:.4f}  sidelobe_level={:.4f}\n"
       "  clean loop | max_clean_iteration={}  peak_factor={:.4f}  gamma={:.4f}  clean_negative={}\n"
+      "  spectrum   | {}\n"
       "  auto mask  | enable={}  force={}  peak_threshold={}  rms_threshold={}\n"
       "  {}",
       sep, dirty_nrows, dirty_ncols, n_freq, n_facets, psf_nrow, psf_ncol, n_scales, p.scale_stall_threshold,
       p.max_iteration, p.divergence_factor, p.flux_threshold, p.stop_rms_factor, p.stop_peak_factor,
       p.stop_cycle_factor, p.stop_sidelobe_level, p.max_clean_iteration, p.peak_factor, p.gamma, p.clean_negative,
+      p.signed_log ? fmt::format("signed-log  scale={:g}  alpha0={:g}  alpha_sigma={:g}", p.signed_log_scale,
+                                 p.signed_log_alpha0, p.signed_log_alpha_sigma)
+                   : std::string{"linear"},
       p.enable_auto_mask, p.force_enable_auto_mask, fmt_optional(p.auto_mask_peak_threshold),
       fmt_optional(p.auto_mask_rms_threshold), sep);
 }
@@ -142,6 +146,7 @@ int clean_loop(run_workspace& ws, const context& ctx, const params& p, const com
   const std::int64_t n_order = ctx.xdes.extent(1);
   const int selected_scale_idx = selected.scale;
   const core::span2d<float> scaled_residual = selected.scaled_residual;
+  const common::local_rms_weight local_noise = ctx.local_rms();
 
   auto [peak_index, peak_value, peak_signed] = selected.peak;
 
@@ -174,8 +179,15 @@ int clean_loop(run_workspace& ws, const context& ctx, const params& p, const com
 
     const std::int64_t coeffs_offset = (std::int64_t{first_component} + n_clean_iter) * n_order;
     auto spectral_coeffs = core::span1d<float>(ws.all_coeffs.data_handle() + coeffs_offset, n_order);
-    common::fit_coefficients(ctx.cube_exec, dirty, jones_norm, weights_freq, ctx.xdes, peak_coords, peak_signed,
-                             spectral_coeffs, ws.coeffs_per_chan);
+    if (p.signed_log) {
+      common::fit_signed_log(ctx.cube_exec, dirty, jones_norm, weights_freq, ctx.xdes, peak_coords, peak_signed,
+                             local_noise.noise_at(peak_coords.row, peak_coords.col),
+                             {p.signed_log_scale, p.signed_log_alpha0, p.signed_log_alpha_sigma}, spectral_coeffs,
+                             ws.coeffs_per_chan);
+    } else {
+      common::fit_coefficients(ctx.cube_exec, dirty, jones_norm, weights_freq, ctx.xdes, peak_coords, peak_signed,
+                               spectral_coeffs, ws.coeffs_per_chan);
+    }
 
     common::subtract_component(ctx.cube_exec, dirty, conv_psf, ws.coeffs_per_chan, peak_coords, gain);
     common::subtract_component(ctx.exec, scaled_residual, conv2_psf, peak_coords, peak_signed * gain,
@@ -205,7 +217,7 @@ int clean_loop(run_workspace& ws, const context& ctx, const params& p, const com
 // │  ├─ select_best_scale → scale s, scaled residual, first peak
 // │  ├─ clean loop, while peak > peak_factor · first peak and under max_clean_iteration
 // │  │  ├─ psf_cache.get(s, facet of peak)
-// │  │  ├─ fit_coefficients              cube_exec
+// │  │  ├─ fit_coefficients or fit_signed_log   cube_exec
 // │  │  ├─ subtract_component (cube)     cube_exec
 // │  │  ├─ subtract_component (scaled)   exec
 // │  │  └─ tiled argmax, incremental     exec
@@ -233,7 +245,14 @@ ddmsc_result run_ddmsc_cycles(context& ctx, const params& p, core::span3d<float>
   FD_LOG_INFO("{}", format_run_banner(p, dirty_nrows, dirty_ncols, n_freq, n_facets, n_scales, psf_nrow, psf_ncol));
   FD_PROFILE_APPINFO(format_run_banner(p, dirty_nrows, dirty_ncols, n_freq, n_facets, n_scales, psf_nrow, psf_ncol));
 
-  if (n_freq < 2 * n_order)
+  if (p.signed_log && n_order != 2)
+    throw std::invalid_argument(
+        fmt::format("run_ddmsc: signed_log needs xdes = [1, ln(nu/nu0)], got {} columns", n_order));
+  if (p.signed_log && !(p.signed_log_scale > 0.F))
+    throw std::invalid_argument(fmt::format("run_ddmsc: signed_log_scale must be > 0, got {}", p.signed_log_scale));
+
+  // The signed-log fit has a prior, so two bands will do.
+  if (!p.signed_log && n_freq < 2 * n_order)
     FD_LOG_WARN("run_ddmsc: spectral fit is under-constrained (n_freq={} n_order={}); want n_freq >= 2*n_order.",
                 n_freq, n_order);
 
@@ -409,8 +428,8 @@ void Ddmsc::set_local_rms(core::host_span2d<const float> noise, std::int64_t dec
 {
   if (decimation < 1) throw std::invalid_argument("set_local_rms: decimation must be >= 1");
   if (noise.extent(0) < 1 || noise.extent(1) < 1) throw std::invalid_argument("set_local_rms: empty noise map");
-  // Degenerate map or no weighting: feature off, like WSCMS2.
-  if (!std::isfinite(median) || median <= 0.F || !std::isfinite(strength) || strength <= 0.F) {
+  // Degenerate map: feature off, like WSCMS2. Without a strength the map only serves the signed-log fit.
+  if (!std::isfinite(median) || median <= 0.F || !std::isfinite(strength)) {
     clear_local_rms();
     return;
   }

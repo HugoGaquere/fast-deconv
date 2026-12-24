@@ -147,7 +147,7 @@ once per major cycle.
 | Constructor argument | Shape | dtype | Meaning |
 |---|---|---|---|
 | `raw_psfs` | `(n_facets, n_freq, psf_h, psf_w)` | `float32` | Stokes-I PSF of each facet and band, normalised to unit peak |
-| `xdes` | `(n_freq, n_order)` | `float32` | Spectral basis evaluated at each band, e.g. `(ν/ν0)^k`; any linear basis, up to 8 terms |
+| `xdes` | `(n_freq, n_order)` | `float32` | Spectral basis evaluated at each band, e.g. `(ν/ν0)^k`; any linear basis, up to 8 terms. With `signed_log`: `[1, ln(ν/ν0)]` |
 | `mask` | `(nrow, ncol)` | `bool` | External mask, `True` = pixel excluded from cleaning |
 | `scale_sigmas` | `(n_scales,)` | `float32` | Gaussian sigma of each scale, in pixels; `0` = delta scale |
 | `scale_bias` | `(n_scales,)` | `float32` | Per-scale bias multiplying the peak during scale selection ([Offringa & Smirnov 2017](https://arxiv.org/abs/1706.06786)); `1` for the delta scale |
@@ -171,6 +171,9 @@ once per major cycle.
 Algorithm parameters are properties you can change between `run()` calls:
 
 - **Clean loop:** `gamma`, `peak_factor`, `max_sub_iteration`, `clean_negative`
+- **Spectral model:** `signed_log`, `signed_log_scale`, `signed_log_alpha0`, `signed_log_alpha_sigma`. By default
+  `coeffs` are the coefficients of a linear fit on `xdes`; with `signed_log` they are the flux at ν0 and the spectral
+  index of a power law
 - **Outer loop:** `max_iteration`, `divergence_factor`, `stall_threshold`
 - **Stopping:** `flux_threshold`, `stop_rms_factor`, `stop_peak_factor`, `stop_cycle_factor`, `stop_sidelobe_level`
 - **Auto-mask:** `auto_mask`, `force_auto_mask`, `auto_mask_peak_threshold`, `auto_mask_rms_threshold`

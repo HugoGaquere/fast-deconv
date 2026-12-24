@@ -35,6 +35,9 @@ struct local_rms_weight {
 
   bool active() const { return noise.data_handle() != nullptr && median > 0.F && strength > 0.F; }
 
+  /// Noise at pixel (@p row, @p col) of the full image, 0 without a map.
+  float noise_at(std::int64_t row, std::int64_t col) const;
+
   /// Divisor (>= 1) for a candidate at flat index @p index of an image @p ncol wide.
   float divisor(std::int64_t index, std::int64_t ncol) const;
 };
